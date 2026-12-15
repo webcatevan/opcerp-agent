@@ -27,8 +27,18 @@ class Settings(BaseSettings):
 
     # Optional OpenAI-compatible endpoint for simple/agentscope planners
     model_planner: str = ""
+    model_router: str = ""
+    model_sql: str = ""
+    model_synthesize: str = ""
+    model_rag: str = ""
     model_api_key: str = ""
     model_base_url: str = ""
+
+    # Runtime settings UI / API (separate from agent query auth)
+    settings_auth_mode: str = "open"  # open | token
+    settings_token: str = ""
+    settings_readonly: bool = False
+    settings_file: str = "data/settings.json"
 
 
 @lru_cache

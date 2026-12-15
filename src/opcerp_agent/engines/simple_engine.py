@@ -69,6 +69,16 @@ class SimplePlanEngine:
         if any(k in goal for k in ("Buy List", "buy list", "缺什么", "采购清单")):
             if "metrics.buy_list" in allowed:
                 plan_tools.append(("metrics.buy_list", {}))
+        # 具体物料库存（品名/SKU），优先 stock_by_query，禁止掉进 command_summary
+        if (
+            not plan_tools
+            and any(k in goal for k in ("库存", "在手", "可用", "stock"))
+            and "metrics.stock_by_query" in allowed
+        ):
+            from opcerp_agent.harness.router import extract_stock_query
+
+            q = extract_stock_query(goal) or goal
+            plan_tools.append(("metrics.stock_by_query", {"q": q}))
         if any(k in goal for k in ("未结订单", "订单", "客户")) and "sql.execute_readonly" in allowed:
             plan_tools.append(("sql.schema_lookup", {}))
             plan_tools.append(
@@ -92,11 +102,11 @@ class SimplePlanEngine:
                 )
 
         if not plan_tools:
-            # fallback: try command summary then finish
-            if "metrics.command_summary" in allowed:
-                plan_tools.append(("metrics.command_summary", {}))
-            elif "metrics.low_stock" in allowed:
+            # fallback: prefer stock/low_stock over unrelated command summary
+            if "metrics.low_stock" in allowed:
                 plan_tools.append(("metrics.low_stock", {}))
+            elif "metrics.command_summary" in allowed:
+                plan_tools.append(("metrics.command_summary", {}))
 
         observations: list[Any] = []
         for i, (tool, args) in enumerate(plan_tools, start=1):

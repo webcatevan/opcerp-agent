@@ -52,7 +52,8 @@
 | 连接器 | `connectors/` | 各 ERP 映射；首发 `opcerp` |
 | 智能体 | `agents/` | 总控、capability-*、黄金用例 |
 | 工作流 | `workflows/` | Plan 状态机 |
-| 接口 | `api/` | HTTP / SSE |
+| 接口 | `api/` | HTTP / SSE / 设置 |
+| UI | `ui/` | 管理端设置页等 |
 | 数据 | `data/` | 语义层、会话 |
 | 提示词 | `prompts/` | 路由/Plan/SQL/综合/拒写 |
 | 安全 | `security/` | 鉴权、审计、沙箱、注入 |

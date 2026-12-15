@@ -110,7 +110,18 @@ class MockConnector:
                 raise SpiError(SpiErrorCode.VALIDATION_ERROR, "q required")
             return ToolResult(
                 ok=True,
-                data={"q": q, "on_hand": 12, "available": 8, "sku": q},
+                data={
+                    "query": q,
+                    "items": [
+                        {
+                            "sku": q if q.startswith("SKU") else f"MOCK-{q[:8]}",
+                            "name": q,
+                            "on_hand": 12,
+                            "available": 8,
+                            "unit": "EA",
+                        }
+                    ],
+                },
                 row_count=1,
             )
         if tool_id.startswith("nav."):

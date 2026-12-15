@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 
+from opcerp_agent.connectors.normalize import OPCERP_STOCK_BY_QUERY, normalize_list
 from opcerp_agent.connectors.spi import (
     DocHit,
     HealthStatus,
@@ -95,7 +96,22 @@ class OpcerpConnector:
             q = (args or {}).get("q")
             if not q:
                 raise SpiError(SpiErrorCode.VALIDATION_ERROR, "q required")
-            return self._request(principal, "GET", "/api/v1/items", params={"search": q})
+            raw = self._request(principal, "GET", "/api/v1/items", params={"search": q})
+            # 归一化为跨 ERP 逻辑 Schema（见 spec/data/tool-result-schemas.md）
+            logical = normalize_list(
+                raw.data,
+                items_path=OPCERP_STOCK_BY_QUERY["items_path"],
+                fields=OPCERP_STOCK_BY_QUERY["fields"],
+                extra={"query": q},
+            )
+            return ToolResult(
+                ok=raw.ok,
+                data=logical,
+                row_count=len(logical.get("items") or []),
+                deep_links=raw.deep_links,
+                error_code=raw.error_code,
+                message=raw.message,
+            )
         if tool_id.startswith("nav."):
             path = (args or {}).get("path", "/admin")
             return ToolResult(ok=True, data={"path": path}, deep_links=[{"url": path}])

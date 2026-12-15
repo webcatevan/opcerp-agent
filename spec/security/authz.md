@@ -82,6 +82,16 @@ policy_version, clarify (bool)
 - 配置 `principal` 或客户端应用 → `allowed_connector_ids[]`  
 - 请求中的 `connector_id` 不在列表 → 403  
 
+## 运行时设置（与问数鉴权分离）
+
+| 项 | 要求 |
+| --- | --- |
+| 页面 | 默认由 **opcerp-agent** 提供 `/settings`，**不依赖** OPCERP 登录 |
+| 读写 | `SETTINGS_AUTH_MODE=open\|token\|erp_admin`；见 [`../api/settings-http.md`](../api/settings-http.md) |
+| API Key | GET 脱敏；审计不记明文；存储加密或环境变量托管 |
+| 公网 | 禁止对公网使用 `open`；应用 `token` 或网络隔离 |
+| 问数 | 设置放宽 **不影响** `/v1/agent/*` 必须用户身份 |
+
 ## 验收标准
 
 - [ ] 无库存权限用户无法经 Text2SQL 读库存视图  
@@ -97,3 +107,4 @@ policy_version, clarify (bool)
 | 2026-12-15 | 初版 |
 | 2026-12-15 | 独立部署；connector_id |
 | 2026-12-15 | 方案 B、沙箱限额、注入、出境、审计扩展 |
+| 2026-12-15 | 运行时设置管理员与密钥条款 |

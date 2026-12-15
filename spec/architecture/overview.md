@@ -63,8 +63,10 @@
 | SPI 方法 | [`connector-spi.md`](connector-spi.md) |
 | 部署与连接器 | [`deployment-and-connectors.md`](deployment-and-connectors.md) |
 | 可观测 / 失败 | [`observability.md`](observability.md) |
+| 运行时设置 | [`runtime-settings.md`](runtime-settings.md) |
 | 会话 | [`../data/session-store.md`](../data/session-store.md) |
 | HTTP / SSE | [`../api/agent-http.md`](../api/agent-http.md) |
+| 设置 API / UI | [`../api/settings-http.md`](../api/settings-http.md)、[`../ui/admin-settings.md`](../ui/admin-settings.md) |
 
 ## 端到端请求流（单轮）
 

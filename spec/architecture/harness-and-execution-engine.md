@@ -173,6 +173,8 @@ Harness 可将部分错误映射为 `POST /v1/agent/query` 的 `status=failed`�
 | `AGENTSCOPE_MODEL_*` | provider / model / base_url | 仅 `engines/agentscope_*` 读取 |
 | `AGENT_POLICY_*` | max_steps 等 | 可覆盖 workflow 默认值（只许收紧） |
 
+管理员可通过设置 API / UI 持久化上述项（优先级见 [`runtime-settings.md`](runtime-settings.md)）；环境变量仍作启动默认值。
+
 单路径（纯 API / 单次 Text2SQL / RAG）**不**进入 AgentScope。
 
 ## 沙箱唯一入口

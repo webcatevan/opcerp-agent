@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 import time
 import uuid
 from typing import Any, Iterator
@@ -12,7 +11,7 @@ from opcerp_agent.engines.agentscope_engine import AgentScopeEngine
 from opcerp_agent.engines.base import PlanPolicy, PlanRequest
 from opcerp_agent.engines.noop_engine import NoopEngine
 from opcerp_agent.engines.simple_engine import SimplePlanEngine
-from opcerp_agent.harness.router import RouteDecision, route_message
+from opcerp_agent.harness.router import RouteDecision, extract_stock_query, route_message
 from opcerp_agent.harness.tool_gateway import ToolGateway
 from opcerp_agent.session.store import InMemorySessionStore
 
@@ -180,8 +179,8 @@ class Orchestrator:
         tool = decision.api_tool_hint or "metrics.command_summary"
         args: dict[str, Any] = {}
         if tool == "metrics.stock_by_query":
-            m = re.search(r"(SKU[-\s]?\w+)", th.last_goal, re.I)
-            args["q"] = m.group(1).replace(" ", "") if m else th.last_goal
+            q = extract_stock_query(th.last_goal) or th.last_goal.strip()
+            args["q"] = q
         try:
             result = gw.invoke(principal, tool, args)
         except SpiError as e:
@@ -204,7 +203,7 @@ class Orchestrator:
             }
         th.status = "active"
         self.sessions.save(th)
-        md = f"**结论**\n已通过 `{tool}` 查询。\n\n```json\n{result.data}\n```"
+        md = _format_api_answer(tool, args, result.data)
         return {
             "status": "completed",
             "path": "api",
@@ -378,3 +377,111 @@ def _httpish_error(http_status: int, message: str, error_code: str | None = None
         "error_code": error_code or str(http_status),
         "message": message,
     }
+
+
+def _format_api_answer(tool: str, args: dict[str, Any], data: Any) -> str:
+    if tool == "metrics.stock_by_query":
+        q = args.get("q", "")
+        items = _coerce_item_list(data)
+        if not items:
+            return f"未找到与「{q}」匹配的库存物料。"
+        # 纯文本版式（智能应用当前不渲染 Markdown 表格）
+        lines = [f"查询「{q}」，共 {len(items)} 条", ""]
+        for i, it in enumerate(items[:20]):
+            if not isinstance(it, dict):
+                continue
+            if i:
+                lines.append("────────")
+            name = str(it.get("name") or it.get("item_name") or "—")
+            sku = str(it.get("sku") or it.get("SKU") or "—")
+            # 优先逻辑 Schema（连接器已归一化）；其余仅作兼容回退
+            on_hand = _format_qty(
+                _pick_qty(
+                    it,
+                    "on_hand",
+                    "on_hand_qty",
+                    "quantity_on_hand",
+                    "variants_on_hand_qty",
+                    "qty",
+                )
+            )
+            available = _format_qty(
+                _pick_qty(
+                    it,
+                    "available",
+                    "available_qty",
+                    "quantity_available",
+                    "variants_available_qty",
+                )
+            )
+            unit = _format_unit(it.get("unit"))
+            lines.extend(
+                [
+                    name,
+                    f"SKU    {sku}",
+                    f"在手    {on_hand} {unit}".rstrip(),
+                    f"可用    {available} {unit}".rstrip(),
+                ]
+            )
+        return "\n".join(lines)
+    return f"**结论**\n已通过 `{tool}` 查询。\n\n```json\n{data}\n```"
+
+
+def _coerce_item_list(data: Any) -> list[Any]:
+    if data is None:
+        return []
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in ("items", "data", "results", "rows"):
+            if isinstance(data.get(key), list):
+                return data[key]
+        # single stock row from mock / flattened item
+        if any(
+            k in data
+            for k in ("on_hand", "available", "on_hand_qty", "available_qty", "sku", "q")
+        ):
+            return [data]
+    return []
+
+
+def _pick_qty(item: dict[str, Any], *keys: str) -> Any:
+    for k in keys:
+        if k in item and item[k] is not None:
+            return item[k]
+    return None
+
+
+def _format_qty(value: Any) -> str:
+    if value is None or value == "":
+        return "—"
+    try:
+        n = float(value)
+        if n.is_integer():
+            return str(int(n))
+        return f"{n:.4f}".rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _format_unit(unit: Any) -> str:
+    if not unit:
+        return "—"
+    u = str(unit).strip()
+    mapping = {
+        "EA": "件",
+        "ea": "件",
+        "PCS": "件",
+        "pcs": "件",
+        "PC": "件",
+        "pc": "件",
+        "KG": "千克",
+        "kg": "千克",
+        "G": "克",
+        "g": "克",
+        "M": "米",
+        "m": "米",
+        "SET": "套",
+        "set": "套",
+    }
+    return mapping.get(u, u)

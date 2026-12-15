@@ -31,7 +31,7 @@
 | 逻辑工具 ID | OPCERP HTTP / 行为 | 备注 |
 | --- | --- | --- |
 | `metrics.inventory_summary` | `GET /api/v1/items/stats` 或聚合 `items`+库存摘要 | 若无单一 summary，可组合只读调用后在连接器内整形 |
-| `metrics.stock_by_query` | `GET /api/v1/items?search={q}` | 对应 assistant `stock_query`；参数 `q` 必填 |
+| `metrics.stock_by_query` | `GET /api/v1/items?search={q}` → 归一化为逻辑 `{items:[{sku,name,on_hand,available,unit}]}`（`on_hand_qty`→`on_hand` 等） | 见 `tool-result-schemas.md` / `normalize.OPCERP_STOCK_BY_QUERY` |
 | `metrics.orders_due_today` | `GET /api/v1/command-center/summary` 中到期/待办字段，或销售订单列表过滤 due | 若 summary 无单独字段 → `unsupported` 并降级澄清 |
 | `metrics.low_stock` | `GET /api/v1/items/low-stock` | assistant `low_stock` |
 | `metrics.buy_list` | `GET /api/v1/buy-list` | assistant `buy_list` |
@@ -79,6 +79,12 @@
 
 识别到写意图时返回引导文案 + 可选深链（如新建 PO 页）；**不**调用写 API。
 
+## 智能体设置
+
+**第一期默认**：在 **opcerp-agent** 打开 `/settings` 配置（无需 OPCERP 登录），见 [`../ui/admin-settings.md`](../ui/admin-settings.md)。
+
+可选后期：OPCERP Admin `/admin/settings/agent` 内嵌并 BFF 转发；Identity 可将 ADMIN 映射为 `erp_admin` 设置模式。
+
 ## 验收标准
 
 - [ ] 独立进程 + OPCERP 配置可跑通 G01/G02/G03/G06  
@@ -92,3 +98,4 @@
 | --- | --- |
 | 2026-12-15 | 初版 |
 | 2026-12-15 | 对齐 assistant 工具与 API-REFERENCE |
+| 2026-12-15 | 管理端智能体设置嵌入说明 |

@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>opcerp-agent 设置</title>
+  <style>
+    :root {
+      --bg: #f6f4f1;
+      --ink: #1c1917;
+      --muted: #78716c;
+      --line: #e7e5e4;
+      --card: #fff;
+      --accent: #0f766e;
+      --danger: #b91c1c;
+      --ok: #15803d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "IBM Plex Sans", "Noto Sans SC", system-ui, sans-serif;
+      background: radial-gradient(1200px 600px at 10% -10%, #ccfbf1 0%, transparent 50%),
+                  linear-gradient(180deg, #fafaf9, var(--bg));
+      color: var(--ink);
+      line-height: 1.5;
+    }
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 2rem 1.25rem 4rem;
+    }
+    h1 { font-size: 1.6rem; margin: 0 0 0.35rem; letter-spacing: -0.02em; }
+    .lead { color: var(--muted); margin: 0 0 1.5rem; font-size: 0.95rem; }
+    section {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 1.1rem 1.2rem 1.25rem;
+      margin-bottom: 1rem;
+    }
+    section h2 {
+      margin: 0 0 0.9rem;
+      font-size: 1rem;
+      font-weight: 650;
+    }
+    label {
+      display: block;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin: 0.65rem 0 0.25rem;
+    }
+    input[type="text"], input[type="password"], input[type="number"], select {
+      width: 100%;
+      padding: 0.55rem 0.65rem;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font: inherit;
+      background: #fff;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+    @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
+    .checks { display: flex; flex-wrap: wrap; gap: 0.65rem 1rem; margin-top: 0.5rem; }
+    .checks label { display: flex; align-items: center; gap: 0.35rem; color: var(--ink); margin: 0; }
+    .hint { font-size: 0.8rem; color: var(--muted); margin-top: 0.35rem; }
+    .actions {
+      display: flex; flex-wrap: wrap; gap: 0.6rem;
+      position: sticky; bottom: 0; padding: 0.85rem 0;
+      background: linear-gradient(transparent, var(--bg) 30%);
+    }
+    button {
+      border: 0; border-radius: 999px; padding: 0.55rem 1rem;
+      font: inherit; cursor: pointer; background: #e7e5e4; color: var(--ink);
+    }
+    button.primary { background: var(--accent); color: #fff; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    #toast {
+      min-height: 1.25rem; font-size: 0.9rem; margin-bottom: 0.75rem;
+    }
+    #toast.ok { color: var(--ok); }
+    #toast.err { color: var(--danger); }
+    details { margin-top: 0.5rem; }
+    summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>智能体设置</h1>
+    <p class="lead">本页不登录 ERP。请仅在可信网络访问；API Key 不会在接口回显明文。</p>
+    <div id="toast"></div>
+
+    <section id="token-box" hidden>
+      <h2>访问口令</h2>
+      <label for="settingsToken">X-Settings-Token</label>
+      <input id="settingsToken" type="password" autocomplete="off" placeholder="SETTINGS_TOKEN" />
+      <p class="hint">当前为 token 模式，保存口令到本机会话后继续。</p>
+    </section>
+
+    <section>
+      <h2>大模型</h2>
+      <label for="provider">供应商</label>
+      <select id="provider">
+        <option value="openai_compatible">openai_compatible（Qwen / DeepSeek 等）</option>
+      </select>
+      <label for="baseUrl">API Base URL</label>
+      <input id="baseUrl" type="text" placeholder="https://api.example.com/v1" />
+      <label for="apiKey">API Key</label>
+      <input id="apiKey" type="password" placeholder="留空表示不修改" autocomplete="off" />
+      <p class="hint" id="apiKeyHint">未设置</p>
+      <div class="row">
+        <div>
+          <label for="modelRouter">router</label>
+          <input id="modelRouter" type="text" />
+        </div>
+        <div>
+          <label for="modelPlanner">planner</label>
+          <input id="modelPlanner" type="text" />
+        </div>
+        <div>
+          <label for="modelSql">sql_propose</label>
+          <input id="modelSql" type="text" />
+        </div>
+        <div>
+          <label for="modelSynth">synthesize</label>
+          <input id="modelSynth" type="text" />
+        </div>
+        <div>
+          <label for="modelRag">rag_answer</label>
+          <input id="modelRag" type="text" />
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>连接器</h2>
+      <label for="connectorId">默认连接器</label>
+      <select id="connectorId"></select>
+      <label for="opcerpUrl">OPCERP Base URL</label>
+      <input id="opcerpUrl" type="text" placeholder="http://127.0.0.1:8000" />
+    </section>
+
+    <section>
+      <h2>引擎与策略</h2>
+      <label for="engine">执行引擎</label>
+      <select id="engine">
+        <option value="simple">simple</option>
+        <option value="agentscope">agentscope</option>
+        <option value="noop">noop（多步不可用）</option>
+      </select>
+      <p class="hint">允许路径</p>
+      <div class="checks" id="paths"></div>
+      <details>
+        <summary>高级</summary>
+        <div class="row">
+          <div>
+            <label for="maxSteps">max_steps（≤8）</label>
+            <input id="maxSteps" type="number" min="1" max="8" />
+          </div>
+          <div>
+            <label for="wallClock">wall_clock_ms（≤60000）</label>
+            <input id="wallClock" type="number" min="1000" max="60000" step="1000" />
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <div class="actions">
+      <button type="button" id="btnTestLlm">测试大模型</button>
+      <button type="button" id="btnTestConn">测试连接器</button>
+      <button type="button" class="primary" id="btnSave">保存</button>
+      <button type="button" id="btnClearKey">清除 API Key</button>
+    </div>
+  </main>
+  <script>
+    const PATHS = ["api", "text2sql", "sandbox", "rag", "plan"];
+    const toast = document.getElementById("toast");
+    const pathBox = document.getElementById("paths");
+    PATHS.forEach((p) => {
+      const lab = document.createElement("label");
+      lab.innerHTML = `<input type="checkbox" value="${p}" /> ${p}`;
+      pathBox.appendChild(lab);
+    });
+
+    function headers() {
+      const h = { "Content-Type": "application/json" };
+      const t = sessionStorage.getItem("settings_token") || document.getElementById("settingsToken").value;
+      if (t) h["X-Settings-Token"] = t;
+      return h;
+    }
+
+    function show(msg, ok) {
+      toast.textContent = msg;
+      toast.className = ok ? "ok" : "err";
+    }
+
+    function selectedPaths() {
+      return [...pathBox.querySelectorAll("input:checked")].map((x) => x.value);
+    }
+
+    function fill(data) {
+      document.getElementById("provider").value = data.llm?.provider || "openai_compatible";
+      document.getElementById("baseUrl").value = data.llm?.base_url || "";
+      document.getElementById("apiKey").value = "";
+      document.getElementById("apiKeyHint").textContent = data.llm?.api_key_set
+        ? "已设置（留空保存则不修改）"
+        : "未设置";
+      const m = data.llm?.models || {};
+      document.getElementById("modelRouter").value = m.router || "";
+      document.getElementById("modelPlanner").value = m.planner || "";
+      document.getElementById("modelSql").value = m.sql_propose || "";
+      document.getElementById("modelSynth").value = m.synthesize || "";
+      document.getElementById("modelRag").value = m.rag_answer || "";
+      document.getElementById("connectorId").value = data.connector?.default_connector_id || "mock";
+      document.getElementById("opcerpUrl").value = data.connector?.opcerp?.base_url || "";
+      document.getElementById("engine").value = data.engine?.execution_engine || "simple";
+      document.getElementById("maxSteps").value = data.engine?.max_steps ?? 8;
+      document.getElementById("wallClock").value = data.engine?.wall_clock_ms ?? 60000;
+      const allow = new Set(data.engine?.allow_paths || PATHS);
+      pathBox.querySelectorAll("input").forEach((el) => { el.checked = allow.has(el.value); });
+      if (data.settings_readonly) {
+        show("当前为只读模式（SETTINGS_READONLY），无法保存。", false);
+        document.getElementById("btnSave").disabled = true;
+      }
+      if (data.settings_auth_mode === "token") {
+        document.getElementById("token-box").hidden = false;
+      }
+    }
+
+    async function loadConnectors() {
+      const r = await fetch("/v1/connectors");
+      const j = await r.json();
+      const sel = document.getElementById("connectorId");
+      sel.innerHTML = "";
+      (j.connectors || []).forEach((c) => {
+        const o = document.createElement("option");
+        o.value = c.connector_id;
+        o.textContent = c.connector_id;
+        sel.appendChild(o);
+      });
+    }
+
+    async function loadSettings() {
+      const r = await fetch("/v1/settings", { headers: headers() });
+      if (r.status === 401 || r.status === 403) {
+        document.getElementById("token-box").hidden = false;
+        show("需要设置口令（X-Settings-Token）", false);
+        return;
+      }
+      if (!r.ok) {
+        show("加载失败: " + r.status, false);
+        return;
+      }
+      fill(await r.json());
+      show("已加载当前配置", true);
+    }
+
+    document.getElementById("settingsToken").addEventListener("change", (e) => {
+      sessionStorage.setItem("settings_token", e.target.value);
+      loadSettings();
+    });
+
+    document.getElementById("btnSave").onclick = async () => {
+      const body = {
+        llm: {
+          provider: document.getElementById("provider").value,
+          base_url: document.getElementById("baseUrl").value.trim(),
+          models: {
+            router: document.getElementById("modelRouter").value.trim(),
+            planner: document.getElementById("modelPlanner").value.trim(),
+            sql_propose: document.getElementById("modelSql").value.trim(),
+            synthesize: document.getElementById("modelSynth").value.trim(),
+            rag_answer: document.getElementById("modelRag").value.trim(),
+          },
+        },
+        connector: {
+          default_connector_id: document.getElementById("connectorId").value,
+          opcerp: {
+            base_url: document.getElementById("opcerpUrl").value.trim(),
+            auth_mode: "bearer_passthrough",
+          },
+        },
+        engine: {
+          execution_engine: document.getElementById("engine").value,
+          allow_paths: selectedPaths(),
+          max_steps: Number(document.getElementById("maxSteps").value || 8),
+          wall_clock_ms: Number(document.getElementById("wallClock").value || 60000),
+        },
+      };
+      const key = document.getElementById("apiKey").value;
+      if (key) body.llm.api_key = key;
+      const r = await fetch("/v1/settings", {
+        method: "PUT",
+        headers: headers(),
+        body: JSON.stringify(body),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        show(j.detail || j.message || ("保存失败 " + r.status), false);
+        return;
+      }
+      fill(j);
+      show("已保存并热加载", true);
+    };
+
+    document.getElementById("btnClearKey").onclick = async () => {
+      const r = await fetch("/v1/settings", {
+        method: "PUT",
+        headers: headers(),
+        body: JSON.stringify({ clear_api_key: true }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        show(j.detail || "清除失败", false);
+        return;
+      }
+      fill(j);
+      show("已清除 API Key", true);
+    };
+
+    document.getElementById("btnTestLlm").onclick = async () => {
+      const body = {
+        base_url: document.getElementById("baseUrl").value.trim() || undefined,
+        model: document.getElementById("modelPlanner").value.trim() || undefined,
+      };
+      const key = document.getElementById("apiKey").value;
+      if (key) body.api_key = key;
+      const r = await fetch("/v1/settings/test/llm", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify(body),
+      });
+      const j = await r.json();
+      show((j.ok ? "模型 OK " : "模型失败 ") + (j.detail || "") + ` (${j.latency_ms}ms)`, !!j.ok);
+    };
+
+    document.getElementById("btnTestConn").onclick = async () => {
+      const r = await fetch("/v1/settings/test/connector", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({
+          connector_id: document.getElementById("connectorId").value,
+          base_url: document.getElementById("opcerpUrl").value.trim() || undefined,
+        }),
+      });
+      const j = await r.json();
+      show((j.ok ? "连接器 OK " : "连接器失败 ") + (j.detail || ""), !!j.ok);
+    };
+
+    loadConnectors().then(loadSettings);
+  </script>
+</body>
+</html>

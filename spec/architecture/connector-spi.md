@@ -87,7 +87,8 @@ ConnectorRegistry.register(connector_id: str, connector: ErpConnector)
 ```
 
 - `tool_id` 必须是逻辑 ID；未知 → `unsupported`  
-- 权限不足 → `forbidden`（不得返回空数据伪装成功）
+- 权限不足 → `forbidden`（不得返回空数据伪装成功）  
+- **`data` 必须是逻辑 Schema**（跨 ERP 稳定字段），不得把各家 ERP 原始 JSON 原样丢给 Core。归一化约定见 [`../data/tool-result-schemas.md`](../data/tool-result-schemas.md)；可用代码映射或声明式 `field_map`。
 
 ### `semantic_catalog.list_objects(principal) -> SemanticObject[]`
 

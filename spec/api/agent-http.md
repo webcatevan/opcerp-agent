@@ -10,7 +10,8 @@
 ## 非目标
 
 - 不替代各 ERP 自身的 CRUD API  
-- 不规定 WebSocket（SSE 为 v1 流式标准）
+- 不规定 WebSocket（SSE 为 v1 流式标准）  
+- 运行时设置（模型/连接器/引擎）见 [`settings-http.md`](settings-http.md)（草案）
 
 ## 鉴权
 

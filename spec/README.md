@@ -13,6 +13,10 @@
 | [`architecture/connector-spi.md`](architecture/connector-spi.md) | **SPI 方法级契约与错误码** |
 | [`architecture/deployment-and-connectors.md`](architecture/deployment-and-connectors.md) | 独立部署、多 ERP |
 | [`architecture/observability.md`](architecture/observability.md) | 指标、追踪、失败模式 |
+| [`architecture/runtime-settings.md`](architecture/runtime-settings.md) | **运行时设置优先级与热加载（草案）** |
+| [`api/settings-http.md`](api/settings-http.md) | **设置 API：模型/连接器/引擎（草案）** |
+| [`ui/admin-settings.md`](ui/admin-settings.md) | **轻量设置页 / 嵌 OPCERP Admin（草案）** |
+| [`connectors/development.md`](connectors/development.md) | **连接器开发规范**（新 ERP 落地清单） |
 | [`connectors/opcerp.md`](connectors/opcerp.md) | 首发连接器 OPCERP |
 | [`connectors/README.md`](connectors/README.md) | 连接器目录说明 |
 | [`agents/erp-agent.md`](agents/erp-agent.md) | 总控智能体 |
@@ -21,6 +25,7 @@
 | [`workflows/plan-execute-loop.md`](workflows/plan-execute-loop.md) | 规划循环状态机 |
 | [`api/agent-http.md`](api/agent-http.md) | HTTP + **SSE 流式** |
 | [`data/semantic-layer.md`](data/semantic-layer.md) | 语义层与 Text2SQL |
+| [`data/tool-result-schemas.md`](data/tool-result-schemas.md) | **逻辑工具结果 Schema / 连接器归一化（草案）** |
 | [`data/session-store.md`](data/session-store.md) | **会话与澄清恢复** |
 | [`security/authz.md`](security/authz.md) | 鉴权授权审计、沙箱、注入 |
 | [`prompts/router-v1.md`](prompts/router-v1.md) | 路由提示词 |
@@ -35,7 +40,8 @@
 | --- | --- |
 | `architecture/` | 边界、Harness/引擎、SPI、部署、可观测 |
 | `connectors/` | 各 ERP 连接器映射 |
-| `api/` | HTTP / SSE |
+| `api/` | HTTP / SSE / 设置 API |
+| `ui/` | 管理端设置页等 UI 规格 |
 | `data/` | 语义层、会话 |
 | `agents/` | 总控、capability-*、黄金用例 |
 | `prompts/` | 版本化提示词 |

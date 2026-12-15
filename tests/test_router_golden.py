@@ -25,6 +25,9 @@ def test_route_rules():
     assert route_message("这个料还有多少库存").path == "clarify"
     assert route_message("帮我删掉昨天的测试订单").path == "reject_write"
     assert route_message("先找出库存不足的成品，再列出相关未结订单").path == "plan"
+    d = route_message("“IP5306 Type-C 5V 2A” 库存")
+    assert d.path == "api"
+    assert d.api_tool_hint == "metrics.stock_by_query"
 
 
 def test_g02_low_stock(orch):
@@ -81,6 +84,73 @@ def test_g09_sku(orch):
     )
     assert r["status"] == "completed"
     assert r["path"] == "api"
+
+
+def test_stock_by_product_name(orch):
+    r = orch.handle_query(
+        message="“IP5306 Type-C 5V 2A” 库存",
+        authorization=auth(),
+        connector_id="mock",
+        thread_id=None,
+    )
+    assert r["status"] == "completed"
+    assert r["path"] == "api"
+    assert r["trace"]["steps"][0]["tool"] == "metrics.stock_by_query"
+    assert "command_summary" not in (r["answer"]["markdown"] or "")
+    assert "IP5306" in (r["answer"]["markdown"] or "") or "库存" in (r["answer"]["markdown"] or "")
+
+
+def test_format_opcerp_qty_fields():
+    from opcerp_agent.harness.orchestrator import _format_api_answer
+
+    # 逻辑 Schema（连接器归一化后）
+    md = _format_api_answer(
+        "metrics.stock_by_query",
+        {"q": "IP5306"},
+        {
+            "query": "IP5306",
+            "items": [
+                {
+                    "sku": "WM-IP5306",
+                    "name": "IP5306 Type-C 5V 2A 常开输出",
+                    "unit": "EA",
+                    "on_hand": 12,
+                    "available": 8,
+                }
+            ],
+        },
+    )
+    assert "WM-IP5306" in md
+    assert "在手    12 件" in md
+    assert "可用    8 件" in md
+    assert "1.0" not in md
+
+
+def test_normalize_opcerp_stock_map():
+    from opcerp_agent.connectors.normalize import OPCERP_STOCK_BY_QUERY, normalize_list
+
+    raw = {
+        "total": 1,
+        "items": [
+            {
+                "id": 9,
+                "sku": "WM-IP5306",
+                "name": "IP5306",
+                "on_hand_qty": 1.0,
+                "available_qty": 1.0,
+                "unit": "EA",
+            }
+        ],
+    }
+    out = normalize_list(
+        raw,
+        items_path=OPCERP_STOCK_BY_QUERY["items_path"],
+        fields=OPCERP_STOCK_BY_QUERY["fields"],
+        extra={"query": "IP5306"},
+    )
+    assert out["items"][0]["on_hand"] == 1.0
+    assert out["items"][0]["available"] == 1.0
+    assert "on_hand_qty" not in out["items"][0]
 
 
 def test_g11_write_reject(orch):
