@@ -37,10 +37,11 @@
 新建 `spec/connectors/<erp_id>.md`，至少包含：
 
 1. 能力矩阵（`identity` / `metrics` / …）  
-2. **逻辑工具 → 该 ERP 物理 API/视图** 对照表  
-3. 深链模板（如有）  
-4. 鉴权方式（Bearer 透传 / 会话校验等）  
-5. 字段归一化说明（或指向 `field_map`）
+2. **逻辑工具 → 该 ERP 物理 API** 对照表  
+3. **语义名 → 物理表/视图**（本连接器专属；跨 ERP 名见 `data/semantic-layer.md`）  
+4. 深链模板（如有）  
+5. 鉴权方式（Bearer 透传 / 会话校验等）  
+6. 字段归一化说明（或指向 `field_map`）
 
 ### 2. 包结构
 
@@ -57,7 +58,7 @@ src/opcerp_agent/connectors/<erp_id>/
 | 方法 | 最低要求 |
 | --- | --- |
 | `health` | 连通性探测 |
-| `identity_resolve` | 解析 Bearer → `Principal`；失败抛 `SpiError(UNAUTHENTICATED)` |
+| `identity_resolve` | 解析 Bearer → `Principal`（含 `scopes`）；失败抛 `SpiError(UNAUTHENTICATED)`；映射见 [`../security/principal-scopes.md`](../security/principal-scopes.md) |
 | `metrics_list_tools` | 声明支持的逻辑工具 |
 | `metrics_invoke` | 调 ERP → **归一化** → `ToolResult`；未知工具 → `UNSUPPORTED` |
 | `semantic_catalog_list` | 无视图时可返回空或 `UNSUPPORTED`（能力位如实） |

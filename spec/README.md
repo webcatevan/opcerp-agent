@@ -26,8 +26,10 @@
 | [`api/agent-http.md`](api/agent-http.md) | HTTP + **SSE 流式** |
 | [`data/semantic-layer.md`](data/semantic-layer.md) | 语义层与 Text2SQL |
 | [`data/tool-result-schemas.md`](data/tool-result-schemas.md) | **逻辑工具结果 Schema / 连接器归一化（草案）** |
+| [`data/text2sql-pipeline.md`](data/text2sql-pipeline.md) | **Text2SQL：LLM 生成 + 双校验流水线** |
 | [`data/session-store.md`](data/session-store.md) | **会话与澄清恢复** |
 | [`security/authz.md`](security/authz.md) | 鉴权授权审计、沙箱、注入 |
+| [`security/principal-scopes.md`](security/principal-scopes.md) | **Principal / 逻辑 scopes / ERP 映射** |
 | [`prompts/router-v1.md`](prompts/router-v1.md) | 路由提示词 |
 | [`prompts/plan-v1.md`](prompts/plan-v1.md) | Planner |
 | [`prompts/sql-propose-v1.md`](prompts/sql-propose-v1.md) | Text2SQL |

@@ -3,6 +3,18 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from opcerp_agent.connectors.scopes import (
+    ALL_BUSINESS,
+    CUSTOMERS_READ,
+    DOCS_READ,
+    INVENTORY_READ,
+    PRODUCTION_READ,
+    PURCHASING_READ,
+    QUALITY_READ,
+    SALES_READ,
+    filter_catalog_by_scopes,
+    require_tool_scope,
+)
 from opcerp_agent.connectors.spi import (
     DocHit,
     HealthStatus,
@@ -46,9 +58,26 @@ class MockConnector:
         if not token:
             raise SpiError(SpiErrorCode.UNAUTHENTICATED, "empty token")
         roles = ["operator"]
-        scopes = ["inventory:read", "sales:read"]
+        scopes = [
+            INVENTORY_READ,
+            SALES_READ,
+            PURCHASING_READ,
+            PRODUCTION_READ,
+            QUALITY_READ,
+            DOCS_READ,
+        ]
         if token == "no-inventory":
-            scopes = ["sales:read"]
+            scopes = [
+                SALES_READ,
+                PURCHASING_READ,
+                PRODUCTION_READ,
+                QUALITY_READ,
+                DOCS_READ,
+            ]
+            roles = ["operator"]
+        elif token == "admin":
+            roles = ["admin"]
+            scopes = list(ALL_BUSINESS)
         return Principal(
             connector_id=self.connector_id,
             subject=f"user:{token}",
@@ -70,6 +99,16 @@ class MockConnector:
                 "按 SKU/关键字查库存",
                 {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]},
             ),
+            ToolDescriptor(
+                "metrics.orders_by_customer",
+                "按客户名查订单列表",
+                {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]},
+            ),
+            ToolDescriptor(
+                "metrics.quotes_by_query",
+                "按关键字查报价",
+                {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]},
+            ),
             ToolDescriptor("metrics.inventory_summary", "库存汇总"),
             ToolDescriptor("nav.open_entity", "深链"),
             ToolDescriptor("nav.open_path", "打开管理端路径"),
@@ -78,14 +117,9 @@ class MockConnector:
     def metrics_invoke(
         self, principal: Principal, tool_id: str, args: dict[str, Any]
     ) -> ToolResult:
-        inventory_tools = {
-            "metrics.low_stock",
-            "metrics.stock_by_query",
-            "metrics.buy_list",
-            "metrics.inventory_summary",
-        }
-        if tool_id in inventory_tools and "inventory:read" not in principal.scopes:
-            raise SpiError(SpiErrorCode.FORBIDDEN, "no inventory scope")
+        missing = require_tool_scope(principal.scopes, tool_id)
+        if missing:
+            raise SpiError(SpiErrorCode.FORBIDDEN, f"missing scope: {missing}")
 
         data_map: dict[str, Any] = {
             "metrics.low_stock": {
@@ -124,6 +158,56 @@ class MockConnector:
                 },
                 row_count=1,
             )
+        if tool_id == "metrics.orders_by_customer":
+            q = (args or {}).get("q")
+            if not q:
+                raise SpiError(SpiErrorCode.VALIDATION_ERROR, "q required")
+            items = [
+                {
+                    "id": 101,
+                    "order_number": "SO-1001",
+                    "customer_name": q,
+                    "status": "confirmed",
+                    "total": 1280.0,
+                    "order_date": "2026-12-01",
+                },
+                {
+                    "id": 102,
+                    "order_number": "SO-1002",
+                    "customer_name": q,
+                    "status": "draft",
+                    "total": 560.0,
+                    "order_date": "2026-12-10",
+                },
+            ]
+            return ToolResult(
+                ok=True,
+                data={"query": q, "items": items},
+                row_count=len(items),
+                deep_links=[
+                    {"url": f"/admin/orders?search={q}", "label": "查看订单"},
+                ],
+            )
+        if tool_id == "metrics.quotes_by_query":
+            q = (args or {}).get("q")
+            if not q:
+                raise SpiError(SpiErrorCode.VALIDATION_ERROR, "q required")
+            items = [
+                {
+                    "id": 11,
+                    "quote_number": "Q-1001",
+                    "product_name": q,
+                    "customer_name": "演示客户",
+                    "status": "draft",
+                    "total_price": 998.0,
+                }
+            ]
+            return ToolResult(
+                ok=True,
+                data={"query": q, "items": items},
+                row_count=len(items),
+                deep_links=[{"url": "/admin/quotes", "label": "查看报价"}],
+            )
         if tool_id.startswith("nav."):
             return ToolResult(ok=True, data={"opened": True}, deep_links=[{"url": "/admin"}])
         if tool_id not in data_map and not tool_id.startswith("nav."):
@@ -138,16 +222,31 @@ class MockConnector:
         return ToolResult(ok=True, data=payload, row_count=rows)
 
     def semantic_catalog_list(self, principal: Principal) -> list[SemanticObject]:
+        # 覆盖各 scope 域的代表性对象（完整映射见 spec/connectors/opcerp.md）
         objs = [
+            SemanticObject("客户", "vw_agent_customers", "客户", "high"),
+            SemanticObject("报价单", "vw_agent_quotes", "报价头", "medium"),
             SemanticObject("销售订单", "vw_agent_sales_orders", "订单头", "medium"),
             SemanticObject("订单行", "vw_agent_sales_order_lines", "订单行", "medium"),
+            SemanticObject("发货记录", "vw_agent_shipments", "发货", "medium"),
+            SemanticObject("运营通知", "vw_agent_notifications", "通知", "medium"),
             SemanticObject("库存余额", "vw_agent_inventory_balances", "库存", "medium"),
             SemanticObject("物料", "vw_agent_items", "SKU", "low"),
-            SemanticObject("客户", "vw_agent_customers", "客户", "high"),
+            SemanticObject("BOM", "vw_agent_boms", "BOM", "medium"),
+            SemanticObject("采购短缺", "vw_agent_buy_list", "Buy List", "medium"),
+            SemanticObject("供应商", "vw_agent_vendors", "供应商", "medium"),
+            SemanticObject("采购订单", "vw_agent_purchase_orders", "PO", "medium"),
+            SemanticObject("MRP 计划单", "vw_agent_planned_orders", "计划单", "medium"),
+            SemanticObject("生产工单", "vw_agent_production_orders", "工单", "medium"),
+            SemanticObject("工作中心", "vw_agent_work_centers", "工作中心", "low"),
+            SemanticObject("打印机", "vw_agent_printers", "打印机", "low"),
+            SemanticObject("质检单", "vw_agent_qc_inspections", "质检", "medium"),
+            SemanticObject("序列号", "vw_agent_serial_numbers", "序列号", "medium"),
+            SemanticObject("发票", "vw_agent_invoices", "发票", "high"),
+            SemanticObject("收款", "vw_agent_payments", "收款", "high"),
+            SemanticObject("会计科目", "vw_agent_gl_accounts", "科目", "high"),
         ]
-        if "inventory:read" not in principal.scopes:
-            objs = [o for o in objs if o.semantic_name != "库存余额"]
-        return objs
+        return filter_catalog_by_scopes(objs, principal.scopes)
 
     def sql_readonly_execute(
         self,

@@ -28,6 +28,12 @@ def test_route_rules():
     d = route_message("“IP5306 Type-C 5V 2A” 库存")
     assert d.path == "api"
     assert d.api_tool_hint == "metrics.stock_by_query"
+    o = route_message("查询客户aaa的订单列表")
+    assert o.path == "api"
+    assert o.api_tool_hint == "metrics.orders_by_customer"
+    qq = route_message("查看 镂空家庭灯 的报价")
+    assert qq.path == "api"
+    assert qq.api_tool_hint == "metrics.quotes_by_query"
 
 
 def test_g02_low_stock(orch):
@@ -40,6 +46,39 @@ def test_g02_low_stock(orch):
     assert r["status"] == "completed"
     assert r["path"] == "api"
     assert r["trace"]["steps"][0]["tool"] == "metrics.low_stock"
+
+
+def test_orders_by_customer(orch):
+    r = orch.handle_query(
+        message="查询客户aaa的订单列表",
+        authorization=auth(),
+        connector_id="mock",
+        thread_id=None,
+    )
+    assert r["status"] == "completed"
+    assert r["path"] == "api"
+    assert r["trace"]["steps"][0]["tool"] == "metrics.orders_by_customer"
+    md = r["answer"]["markdown"]
+    assert "aaa" in md
+    assert "SO-1001" in md
+    assert "semantic_name" not in md
+
+
+def test_quotes_by_query(orch):
+    r = orch.handle_query(
+        message="查看 镂空家庭灯 的报价",
+        authorization=auth(),
+        connector_id="mock",
+        thread_id=None,
+    )
+    assert r["status"] == "completed"
+    assert r["path"] == "api"
+    assert r["trace"]["steps"][0]["tool"] == "metrics.quotes_by_query"
+    md = r["answer"]["markdown"]
+    assert "镂空家庭灯" in md
+    assert "Q-1001" in md
+    assert "low_stock" not in md
+    assert "metrics.low_stock" not in md
 
 
 def test_g03_buy_list(orch):
@@ -101,10 +140,10 @@ def test_stock_by_product_name(orch):
 
 
 def test_format_opcerp_qty_fields():
-    from opcerp_agent.harness.orchestrator import _format_api_answer
+    from opcerp_agent.harness.answer_format import format_tool_answer
 
-    # 逻辑 Schema（连接器归一化后）
-    md = _format_api_answer(
+    # 逻辑 Schema（连接器归一化后）— 统一展示，无 per-tool 分支
+    md = format_tool_answer(
         "metrics.stock_by_query",
         {"q": "IP5306"},
         {
@@ -124,6 +163,31 @@ def test_format_opcerp_qty_fields():
     assert "在手    12 件" in md
     assert "可用    8 件" in md
     assert "1.0" not in md
+
+
+def test_format_unified_orders_and_quotes():
+    from opcerp_agent.harness.answer_format import format_tool_answer
+
+    orders = format_tool_answer(
+        "metrics.orders_by_customer",
+        {"q": "aaa"},
+        {
+            "query": "aaa",
+            "items": [
+                {
+                    "order_number": "SO-1",
+                    "customer_name": "aaa",
+                    "status": "confirmed",
+                    "total": 10,
+                }
+            ],
+        },
+    )
+    assert "SO-1" in orders
+    assert "查询「aaa」" in orders
+
+    empty = format_tool_answer("metrics.anything", {"q": "x"}, {"query": "x", "items": []})
+    assert "未找到" in empty
 
 
 def test_normalize_opcerp_stock_map():

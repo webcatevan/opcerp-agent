@@ -94,6 +94,9 @@ OPCERP 首发映射见 [`spec/connectors/opcerp.md`](spec/connectors/opcerp.md)�
 
 各家 ERP 返回字段名不同（如 `on_hand_qty` vs `on_hand`）：**在连接器内归一化**为逻辑 Schema，Core 不解析各家原始 JSON。约定见 [`spec/data/tool-result-schemas.md`](spec/data/tool-result-schemas.md)；实现可参考 [`normalize.py`](src/opcerp_agent/connectors/normalize.py) 的 `field_map`。
 
+**用户业务权限**在 ERP 维护；连接器把身份映射为 `Principal.scopes`（见 [`spec/security/principal-scopes.md`](spec/security/principal-scopes.md)）。  
+**Text2SQL**：Core `sql.propose`（LLM 或启发式）→ 静态校验 → 连接器执行（[`spec/data/text2sql-pipeline.md`](spec/data/text2sql-pipeline.md)）。
+
 SPI 方法契约：[`spec/architecture/connector-spi.md`](spec/architecture/connector-spi.md)。  
 部署与多 ERP：[`spec/architecture/deployment-and-connectors.md`](spec/architecture/deployment-and-connectors.md)。
 

@@ -1,7 +1,7 @@
 # 提示词：SQL Propose v1
 
 > 状态：已定稿  
-> 修订：2026-12-15 — 初版
+> 修订：2026-12-16 — 对齐 text2sql-pipeline；输出含 source
 
 ## 目标
 
@@ -23,9 +23,12 @@
   "sql": "SELECT … LIMIT 100",
   "rationale": "string",
   "needs_clarify": false,
-  "clarify_questions": []
+  "clarify_questions": [],
+  "source": "llm"
 }
 ```
+
+流水线与无模型降级：[`../data/text2sql-pipeline.md`](../data/text2sql-pipeline.md)。
 
 ## 验收
 

@@ -46,6 +46,47 @@ def _stock_query_term(message: str) -> str | None:
     return extract_stock_query(message)
 
 
+def extract_customer_query(message: str) -> str | None:
+    """抽出客户名：客户aaa的订单 / 客户「某某」订单列表。"""
+    text = message.strip()
+    m = re.search(r"[「\"“'](.+?)[」\"”']", text)
+    if m and m.group(1).strip() and ("客户" in text or "订单" in text):
+        return m.group(1).strip()
+    m = re.search(
+        r"客户\s*([A-Za-z0-9_\-\u4e00-\u9fff]+?)(?:的|之)?(?:订单|销售单|SO\b)",
+        text,
+        re.I,
+    )
+    if m and m.group(1).strip():
+        return m.group(1).strip()
+    m = re.search(r"(?:订单|销售单).{0,6}客户\s*([A-Za-z0-9_\-\u4e00-\u9fff]+)", text, re.I)
+    if m and m.group(1).strip():
+        return m.group(1).strip()
+    return None
+
+
+def extract_quote_query(message: str) -> str | None:
+    """抽出报价检索词：查看 镂空家庭灯 的报价 / 「xxx」报价。"""
+    text = message.strip()
+    m = re.search(r"[「\"“'](.+?)[」\"”']", text)
+    if m and m.group(1).strip() and ("报价" in text or "quote" in text.lower()):
+        return m.group(1).strip()
+    m = re.search(
+        r"(?:查看|查一下|查询|看看)?\s*(.+?)\s*的\s*报价",
+        text,
+        re.I,
+    )
+    if m and m.group(1).strip():
+        q = m.group(1).strip()
+        q = re.sub(r"^(查看|查一下|查询|看看)\s*", "", q).strip()
+        if len(q) >= 1:
+            return q
+    m = re.search(r"(?:报价单?|quote)\s*[：:]\s*(.+)$", text, re.I)
+    if m and m.group(1).strip():
+        return m.group(1).strip()
+    return None
+
+
 def route_message(message: str) -> RouteDecision:
     text = message.strip()
     low = text.lower()
@@ -87,6 +128,28 @@ def route_message(message: str) -> RouteDecision:
             api_tool_hint="metrics.orders_due_today",
             reason="rule",
         )
+    # 报价查询（禁止掉进 plan → low_stock 兜底）
+    if "报价" in text or "quote" in low:
+        q = extract_quote_query(text)
+        if q:
+            return RouteDecision(
+                capability="data-query",
+                path="api",
+                api_tool_hint="metrics.quotes_by_query",
+                reason="quotes by query",
+            )
+        return RouteDecision(
+            capability="data-query",
+            path="clarify",
+            clarify_questions=[
+                {
+                    "id": "quote_q",
+                    "prompt": "请提供报价单号、产品名或客户名？",
+                    "suggestions": [],
+                }
+            ],
+            reason="missing quote query",
+        )
     if any(k in text for k in ("比例", "占比", "先找", "再列", "然后", "算个")):
         return RouteDecision(capability="data-query", path="plan", reason="multi-step")
 
@@ -105,6 +168,29 @@ def route_message(message: str) -> RouteDecision:
                 api_tool_hint="metrics.stock_by_query",
                 reason="stock by query",
             )
+
+    # 某客户的订单列表（优先 API，避免 plan 只吐 schema）
+    if (
+        ("订单" in text or "销售单" in text)
+        and ("客户" in text or extract_customer_query(text))
+        and not any(k in text for k in ("汇总", "占比", "销售额", "发货金额"))
+    ):
+        q = extract_customer_query(text)
+        if q:
+            return RouteDecision(
+                capability="data-query",
+                path="api",
+                api_tool_hint="metrics.orders_by_customer",
+                reason="orders by customer",
+            )
+        return RouteDecision(
+            capability="data-query",
+            path="clarify",
+            clarify_questions=[
+                {"id": "customer", "prompt": "请提供客户名称或客户编码？", "suggestions": []}
+            ],
+            reason="missing customer",
+        )
 
     if any(k in text for k in ("汇总", "按客户", "近 30", "近30", "销售额", "发货金额")):
         return RouteDecision(capability="data-query", path="text2sql", reason="explore")

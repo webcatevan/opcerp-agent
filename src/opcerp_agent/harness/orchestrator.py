@@ -11,7 +11,14 @@ from opcerp_agent.engines.agentscope_engine import AgentScopeEngine
 from opcerp_agent.engines.base import PlanPolicy, PlanRequest
 from opcerp_agent.engines.noop_engine import NoopEngine
 from opcerp_agent.engines.simple_engine import SimplePlanEngine
-from opcerp_agent.harness.router import RouteDecision, extract_stock_query, route_message
+from opcerp_agent.harness.answer_format import format_tool_answer
+from opcerp_agent.harness.router import (
+    RouteDecision,
+    extract_customer_query,
+    extract_quote_query,
+    extract_stock_query,
+    route_message,
+)
 from opcerp_agent.harness.tool_gateway import ToolGateway
 from opcerp_agent.session.store import InMemorySessionStore
 
@@ -181,6 +188,12 @@ class Orchestrator:
         if tool == "metrics.stock_by_query":
             q = extract_stock_query(th.last_goal) or th.last_goal.strip()
             args["q"] = q
+        if tool == "metrics.orders_by_customer":
+            q = extract_customer_query(th.last_goal) or th.last_goal.strip()
+            args["q"] = q
+        if tool == "metrics.quotes_by_query":
+            q = extract_quote_query(th.last_goal) or th.last_goal.strip()
+            args["q"] = q
         try:
             result = gw.invoke(principal, tool, args)
         except SpiError as e:
@@ -203,7 +216,7 @@ class Orchestrator:
             }
         th.status = "active"
         self.sessions.save(th)
-        md = _format_api_answer(tool, args, result.data)
+        md = format_tool_answer(tool, args, result.data, goal=th.last_goal)
         return {
             "status": "completed",
             "path": "api",
@@ -244,15 +257,95 @@ class Orchestrator:
         }
 
     def _run_sql(self, principal, gw, th, message, debug) -> dict[str, Any]:
-        steps = []
+        steps: list[dict[str, Any]] = []
+        retries = 0
+        max_retries = max(0, int(self.settings.max_retries_per_step))
         try:
             schema = gw.invoke(principal, "sql.schema_lookup", {})
-            steps.append({"tool": "sql.schema_lookup", "ok": True, "ms": getattr(schema, "latency_ms", 0)})
-            proposed = gw.invoke(principal, "sql.propose", {"goal": message})
-            steps.append({"tool": "sql.propose", "ok": True, "ms": getattr(proposed, "latency_ms", 0)})
-            sql = (proposed.data or {}).get("sql")
-            executed = gw.invoke(principal, "sql.execute_readonly", {"sql": sql})
-            steps.append({"tool": "sql.execute_readonly", "ok": executed.ok, "ms": getattr(executed, "latency_ms", 0)})
+            steps.append(
+                {
+                    "tool": "sql.schema_lookup",
+                    "ok": True,
+                    "ms": getattr(schema, "latency_ms", 0),
+                }
+            )
+            catalog = schema.data if isinstance(schema.data, list) else []
+            prior_error: str | None = None
+            executed = None
+            proposed_data: dict[str, Any] = {}
+
+            while True:
+                proposed = gw.invoke(
+                    principal,
+                    "sql.propose",
+                    {
+                        "goal": message,
+                        "catalog": catalog,
+                        "prior_error": prior_error,
+                    },
+                )
+                steps.append(
+                    {
+                        "tool": "sql.propose",
+                        "ok": True,
+                        "ms": getattr(proposed, "latency_ms", 0),
+                        "source": (proposed.data or {}).get("source"),
+                    }
+                )
+                proposed_data = proposed.data if isinstance(proposed.data, dict) else {}
+                if proposed_data.get("needs_clarify"):
+                    questions = proposed_data.get("clarify_questions") or [
+                        {
+                            "id": "sql_goal",
+                            "prompt": proposed_data.get("rationale")
+                            or "请补充查询对象与时间范围。",
+                            "suggestions": [],
+                        }
+                    ]
+                    th.status = "awaiting_clarification"
+                    th.pending_clarify = {"questions": questions}
+                    self.sessions.save(th)
+                    return {
+                        "status": "needs_clarification",
+                        "path": "text2sql",
+                        "questions": questions,
+                        "answer": None,
+                        "trace": {"engine": None, "steps": steps, "retries": retries},
+                    }
+
+                sql = proposed_data.get("sql") or ""
+                try:
+                    executed = gw.invoke(principal, "sql.execute_readonly", {"sql": sql})
+                except SpiError as e:
+                    if e.code == SpiErrorCode.FORBIDDEN:
+                        raise
+                    steps.append(
+                        {
+                            "tool": "sql.execute_readonly",
+                            "ok": False,
+                            "error": e.message,
+                        }
+                    )
+                    if retries >= max_retries:
+                        raise
+                    prior_error = e.message
+                    retries += 1
+                    continue
+
+                steps.append(
+                    {
+                        "tool": "sql.execute_readonly",
+                        "ok": executed.ok,
+                        "ms": getattr(executed, "latency_ms", 0),
+                    }
+                )
+                if executed.ok:
+                    break
+                err = executed.message or executed.error_code or "execute failed"
+                if retries >= max_retries:
+                    raise SpiError(SpiErrorCode.SQL_REJECTED, err)
+                prior_error = err
+                retries += 1
         except SpiError as e:
             th.status = "active"
             self.sessions.save(th)
@@ -261,22 +354,25 @@ class Orchestrator:
                 "path": "text2sql",
                 "error_code": e.code.value,
                 "message": e.message,
-                "trace": {"engine": None, "steps": steps},
+                "trace": {"engine": None, "steps": steps, "retries": retries},
             }
+
         th.status = "active"
         self.sessions.save(th)
-        rows = (executed.data or {}).get("rows", [])
+        payload = executed.data if executed else {"rows": []}
+        rows = (payload or {}).get("rows", []) if isinstance(payload, dict) else []
+        md = format_tool_answer("sql.execute_readonly", {}, payload, goal=message)
         return {
             "status": "completed",
             "path": "text2sql",
             "answer": {
-                "markdown": f"**结论**\n查询返回 {len(rows)} 行。\n\n```json\n{rows}\n```",
+                "markdown": md,
                 "metrics": [],
                 "tables": rows,
                 "citations": [],
                 "deep_links": [],
             },
-            "trace": {"engine": None, "steps": steps, "retries": 0},
+            "trace": {"engine": None, "steps": steps, "retries": retries},
         }
 
     def _run_sandbox(self, principal, gw, th, debug) -> dict[str, Any]:
@@ -377,111 +473,3 @@ def _httpish_error(http_status: int, message: str, error_code: str | None = None
         "error_code": error_code or str(http_status),
         "message": message,
     }
-
-
-def _format_api_answer(tool: str, args: dict[str, Any], data: Any) -> str:
-    if tool == "metrics.stock_by_query":
-        q = args.get("q", "")
-        items = _coerce_item_list(data)
-        if not items:
-            return f"未找到与「{q}」匹配的库存物料。"
-        # 纯文本版式（智能应用当前不渲染 Markdown 表格）
-        lines = [f"查询「{q}」，共 {len(items)} 条", ""]
-        for i, it in enumerate(items[:20]):
-            if not isinstance(it, dict):
-                continue
-            if i:
-                lines.append("────────")
-            name = str(it.get("name") or it.get("item_name") or "—")
-            sku = str(it.get("sku") or it.get("SKU") or "—")
-            # 优先逻辑 Schema（连接器已归一化）；其余仅作兼容回退
-            on_hand = _format_qty(
-                _pick_qty(
-                    it,
-                    "on_hand",
-                    "on_hand_qty",
-                    "quantity_on_hand",
-                    "variants_on_hand_qty",
-                    "qty",
-                )
-            )
-            available = _format_qty(
-                _pick_qty(
-                    it,
-                    "available",
-                    "available_qty",
-                    "quantity_available",
-                    "variants_available_qty",
-                )
-            )
-            unit = _format_unit(it.get("unit"))
-            lines.extend(
-                [
-                    name,
-                    f"SKU    {sku}",
-                    f"在手    {on_hand} {unit}".rstrip(),
-                    f"可用    {available} {unit}".rstrip(),
-                ]
-            )
-        return "\n".join(lines)
-    return f"**结论**\n已通过 `{tool}` 查询。\n\n```json\n{data}\n```"
-
-
-def _coerce_item_list(data: Any) -> list[Any]:
-    if data is None:
-        return []
-    if isinstance(data, list):
-        return data
-    if isinstance(data, dict):
-        for key in ("items", "data", "results", "rows"):
-            if isinstance(data.get(key), list):
-                return data[key]
-        # single stock row from mock / flattened item
-        if any(
-            k in data
-            for k in ("on_hand", "available", "on_hand_qty", "available_qty", "sku", "q")
-        ):
-            return [data]
-    return []
-
-
-def _pick_qty(item: dict[str, Any], *keys: str) -> Any:
-    for k in keys:
-        if k in item and item[k] is not None:
-            return item[k]
-    return None
-
-
-def _format_qty(value: Any) -> str:
-    if value is None or value == "":
-        return "—"
-    try:
-        n = float(value)
-        if n.is_integer():
-            return str(int(n))
-        return f"{n:.4f}".rstrip("0").rstrip(".")
-    except (TypeError, ValueError):
-        return str(value)
-
-
-def _format_unit(unit: Any) -> str:
-    if not unit:
-        return "—"
-    u = str(unit).strip()
-    mapping = {
-        "EA": "件",
-        "ea": "件",
-        "PCS": "件",
-        "pcs": "件",
-        "PC": "件",
-        "pc": "件",
-        "KG": "千克",
-        "kg": "千克",
-        "G": "克",
-        "g": "克",
-        "M": "米",
-        "m": "米",
-        "SET": "套",
-        "set": "套",
-    }
-    return mapping.get(u, u)

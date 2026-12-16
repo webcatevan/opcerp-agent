@@ -60,8 +60,9 @@ ConnectorRegistry.register(connector_id: str, connector: ErpConnector)
 ### `identity.resolve(authorization_header) -> Principal`
 
 - 输入：原始 `Authorization`（或约定的用户断言头）  
-- 输出：标准化 `Principal`  
-- 错误：`unauthenticated` / `upstream_*`
+- 输出：标准化 `Principal`（须含可执行的 `scopes` / `roles`；见 [`../security/principal-scopes.md`](../security/principal-scopes.md)）  
+- 错误：`unauthenticated` / `upstream_*`  
+- **禁止**在 `/me` 失败时静默提权为 admin
 
 ### `metrics.list_tools() -> ToolDescriptor[]`
 

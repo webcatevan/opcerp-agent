@@ -12,6 +12,8 @@ from opcerp_agent.connectors.spi import (
     SpiErrorCode,
     ToolResult,
 )
+from opcerp_agent.harness.sql_propose import SqlProposeService
+from opcerp_agent.harness.sql_validate import validate_readonly_sql
 
 
 SandboxRunner = Callable[[str, dict[str, Any]], ToolResult]
@@ -36,6 +38,7 @@ class ToolGateway:
         self.settings = settings
         self.sandbox_runner = sandbox_runner or default_sandbox_runner
         self._metric_ids = {t.id for t in connector.metrics_list_tools()}
+        self._sql_propose = SqlProposeService(settings)
 
     def allowed_tool_ids(self) -> set[str]:
         return (
@@ -87,30 +90,54 @@ class ToolGateway:
                         "semantic_name": o.semantic_name,
                         "physical_name": o.physical_name,
                         "description": o.description,
+                        "sensitivity": getattr(o, "sensitivity", ""),
+                        "columns": getattr(o, "columns", []) or [],
                     }
                     for o in objs
                 ],
                 row_count=len(objs),
             )
         if tool_id == "sql.propose":
-            # Core-side stub: echo a safe template; real LLM can replace later
-            goal = args.get("goal", "")
-            sql = (
-                "SELECT customer, amount FROM vw_agent_sales_orders "
-                f"WHERE 1=1 /* goal: {goal[:40]} */ LIMIT 100"
+            catalog = args.get("catalog")
+            if catalog is None:
+                objs = self.connector.semantic_catalog_list(principal)
+                catalog = [
+                    {
+                        "semantic_name": o.semantic_name,
+                        "physical_name": o.physical_name,
+                        "description": o.description,
+                        "columns": getattr(o, "columns", []) or [],
+                    }
+                    for o in objs
+                ]
+            proposed = self._sql_propose.propose(
+                str(args.get("goal") or ""),
+                list(catalog or []),
+                prior_error=args.get("prior_error"),
+                dialect=str(args.get("dialect") or "postgresql"),
+                max_limit=int(args.get("max_limit") or self.settings.sql_default_limit),
             )
-            return ToolResult(ok=True, data={"sql": sql, "rationale": "template"})
+            return ToolResult(ok=True, data=proposed)
         if tool_id == "sql.execute_readonly":
             sql = args.get("sql", "")
+            objs = self.connector.semantic_catalog_list(principal)
+            allowed = {o.physical_name for o in objs}
+            checked = validate_readonly_sql(
+                sql,
+                allowed_tables=allowed,
+                max_limit=self.settings.sql_default_limit,
+            )
+            if not checked.ok:
+                raise SpiError(SpiErrorCode.SQL_REJECTED, checked.error or "sql rejected")
             sr = self.connector.sql_readonly_execute(
                 principal,
-                sql,
+                checked.sql,
                 timeout_ms=self.settings.sql_timeout_ms,
                 max_rows=self.settings.sql_default_limit,
             )
             return ToolResult(
                 ok=sr.ok,
-                data={"rows": sr.rows},
+                data={"rows": sr.rows, "sql": checked.sql},
                 row_count=sr.row_count,
                 truncated=sr.truncated,
                 error_code=sr.error_code,

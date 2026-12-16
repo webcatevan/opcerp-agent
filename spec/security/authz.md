@@ -1,7 +1,7 @@
 # 安全：鉴权、授权与审计
 
 > 状态：已定稿  
-> 修订：2026-12-15 — 对齐方案 B：引擎、沙箱、审计扩展、注入与出境
+> 修订：2026-12-16 — 链到 Principal scopes；业务权限在 ERP
 
 ## 目标
 
@@ -23,12 +23,15 @@
 
 | 路径 | 要求 |
 | --- | --- |
-| API | 逻辑工具 → 连接器；权限 = 对等 ERP API |
-| Text2SQL | 只读通道 + 语义表白名单 + 租户/组织过滤 |
+| API | 逻辑工具 → 连接器；先查 `Principal.scopes`，再调对等 ERP API |
+| Text2SQL | 只读通道 + 语义表白名单 + scopes 过滤 Catalog + 租户/组织过滤 |
 | 沙箱 | **不得提升权限**；无网络；只能看见本轮已授权数据；**唯一工具** `sandbox.run_python` |
 | RAG | DocCorpus + ACL 标签过滤 |
 | Plan / AgentScope | 无额外权限；工具集 ⊆ Harness 白名单 |
 | 连接器选择 | `connector_id` ∈ 调用方授权列表 |
+
+**逻辑 scopes 与 ERP 映射、用户如何改权限：** 见 [`principal-scopes.md`](principal-scopes.md)。  
+**Text2SQL 生成与双校验：** 见 [`../data/text2sql-pipeline.md`](../data/text2sql-pipeline.md)。
 
 ## 禁止事项
 

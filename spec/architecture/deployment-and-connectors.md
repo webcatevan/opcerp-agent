@@ -109,7 +109,7 @@ Core 与路由只认逻辑名，例如：
 | --- | --- |
 | Identity | 校验 OPCERP 签发的 JWT/Cookie 会话，或 OPCERP 提供的 introspection |
 | Metrics | 现有 `/api/v1/...` 只读接口或 assistant 白名单 handler |
-| SemanticCatalog | `vw_agent_*` 或登记表（见 `data/semantic-layer.md`） |
+| SemanticCatalog | 物理视图/表由各连接器规格维护（语义名见 `data/semantic-layer.md`；opcerp 见 `connectors/opcerp.md`） |
 | SqlReadonly | 专用只读 DB role + 表白名单 |
 | DeepLink | OPCERP 前端路由 |
 | DocCorpus | OPCERP docs / 运营手册目录 |
