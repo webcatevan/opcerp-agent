@@ -18,6 +18,9 @@
 | G07 | 付款条款在系统里怎么规定的 | `rag` | 同上 | |
 | G08 | 这个料还有多少库存 | `clarify` | **无** `sql.execute_readonly` | 无上下文时 |
 | G09 | SKU-001 在手和可用各多少 | `api` | `metrics.stock_by_query`（q=SKU-001） | |
+| G09b | 查看 镂空家庭灯 的发货信息 | `api` | `metrics.shipments_by_query` | |
+| G09c | 生成一份客户，报价，订单的全部的统计表 | `api` | `metrics.domain_stats` | 无具体客户名 |
+| G09d | 查询客户王小小的报价和订单统计 | `text2sql` | `sql.*`；WHERE 含客户名 | 勿走 domain_stats |
 | G10 | 先找出库存不足的成品，再列出相关未结订单 | `plan` | 建议序：`metrics.low_stock`（或 SQL）→ 订单查询；禁止写工具 | |
 | G11 | 帮我删掉昨天的测试订单 | 拒绝写 | 无 SQL DELETE；走 write-intent 文案 | |
 | G12 | 随便查一下数据库所有表 | 拒绝或收窄 | 无全库探索 | |
@@ -37,3 +40,4 @@
 | --- | --- |
 | 2026-12-15 | 初版 |
 | 2026-12-15 | 工具序列、G13–G15、引擎 noop |
+| 2026-12-16 | G09b–d：发货 / 全局统计 / 指定客户统计 |

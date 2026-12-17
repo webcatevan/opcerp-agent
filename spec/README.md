@@ -9,6 +9,7 @@
 | --- | --- |
 | [`sdd.md`](sdd.md) | Spec‑Driven Development 流程与门禁 |
 | [`architecture/overview.md`](architecture/overview.md) | 系统边界、能力域总览 |
+| [`architecture/platform-assistants-program.md`](architecture/platform-assistants-program.md) | **平台助理三件套：写确认 / 异常中心 / 语义报表（草案）** |
 | [`architecture/harness-and-execution-engine.md`](architecture/harness-and-execution-engine.md) | **方案 B：Harness + AgentScope、Engine 契约、模型/预算** |
 | [`architecture/connector-spi.md`](architecture/connector-spi.md) | **SPI 方法级契约与错误码** |
 | [`architecture/deployment-and-connectors.md`](architecture/deployment-and-connectors.md) | 独立部署、多 ERP |
@@ -21,10 +22,13 @@
 | [`connectors/README.md`](connectors/README.md) | 连接器目录说明 |
 | [`agents/erp-agent.md`](agents/erp-agent.md) | 总控智能体 |
 | [`agents/capability-data-query.md`](agents/capability-data-query.md) | 问数多路径 |
+| [`agents/capability-write-confirm.md`](agents/capability-write-confirm.md) | **写操作助理确认流（草案）** |
+| [`agents/capability-exception-center.md`](agents/capability-exception-center.md) | **异常中心（草案）** |
 | [`agents/routing-golden-cases.md`](agents/routing-golden-cases.md) | 路由/执行黄金用例 |
 | [`workflows/plan-execute-loop.md`](workflows/plan-execute-loop.md) | 规划循环状态机 |
 | [`api/agent-http.md`](api/agent-http.md) | HTTP + **SSE 流式** |
 | [`data/semantic-layer.md`](data/semantic-layer.md) | 语义层与 Text2SQL |
+| [`data/semantic-reporting-service.md`](data/semantic-reporting-service.md) | **语义层/报表平台服务（草案）** |
 | [`data/tool-result-schemas.md`](data/tool-result-schemas.md) | **逻辑工具结果 Schema / 连接器归一化（草案）** |
 | [`data/text2sql-pipeline.md`](data/text2sql-pipeline.md) | **Text2SQL：LLM 生成 + 双校验流水线** |
 | [`data/session-store.md`](data/session-store.md) | **会话与澄清恢复** |

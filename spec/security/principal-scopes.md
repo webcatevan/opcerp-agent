@@ -42,8 +42,10 @@
 | `finance:read` | 发票/收款/总账只读 |
 | `quality:read` | 质检/追溯/报废只读 |
 | `docs:read` | 制度/手册 RAG |
+| `sales:write` / `purchasing:write` / `production:write` / … | 写确认流逻辑写权限（**草案**；由 ERP 角色映射，不得用 read 代替） |
 
-Catalog 对象 → scope 对照见 [`../data/semantic-layer.md`](../data/semantic-layer.md) 与 [`../connectors/opcerp.md`](../connectors/opcerp.md)。
+Catalog 对象 → scope 对照见 [`../data/semantic-layer.md`](../data/semantic-layer.md) 与 [`../connectors/opcerp.md`](../connectors/opcerp.md)。  
+写确认 / 异常：[`../agents/capability-write-confirm.md`](../agents/capability-write-confirm.md)、[`../agents/capability-exception-center.md`](../agents/capability-exception-center.md)。
 
 ## 工具 → 所需 Scope
 
@@ -51,8 +53,10 @@ Catalog 对象 → scope 对照见 [`../data/semantic-layer.md`](../data/semanti
 | --- | --- |
 | `metrics.stock_by_query` / `low_stock` / `inventory_summary` | `inventory:read` |
 | `metrics.buy_list` | `purchasing:read` |
-| `metrics.orders_due_today` / `orders_by_customer` / `quotes_by_query` / `command_summary` | `sales:read` |
+| `metrics.orders_due_today` / `orders_by_customer` / `quotes_by_query` / `shipments_by_query` / `domain_stats` / `command_summary` | `sales:read`（`domain_stats` 客户计数无 `customers:read` 时连接器内降级） |
 | `metrics.capacity_today` | `production:read` |
+| `exceptions.*` | 按源：sales/purchasing/inventory/quality/production **read**（聚合时缺 scope 跳过该源） |
+| `write.*`（确认流） | 对应 `sales:write` / `purchasing:write` / …（**不得**用 read 放行）；见 write-confirm 规格 |
 | `nav.*` | 登录即可（深链不泄数） |
 | Text2SQL 引用库存视图 | `inventory:read` |
 | Text2SQL 引用客户对象 | `customers:read` |
@@ -102,3 +106,4 @@ Identity：`GET {OPCERP_BASE_URL}/api/v1/auth/me`（Bearer 透传）。
 | 日期 | 说明 |
 | --- | --- |
 | 2026-12-16 | 初稿定稿 |
+| 2026-12-17 | exceptions/write scopes；链写确认与异常中心 |

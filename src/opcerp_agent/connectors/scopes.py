@@ -30,6 +30,8 @@ TOOL_REQUIRED_SCOPE: dict[str, str] = {
     "metrics.orders_due_today": SALES_READ,
     "metrics.orders_by_customer": SALES_READ,
     "metrics.quotes_by_query": SALES_READ,
+    "metrics.shipments_by_query": SALES_READ,
+    "metrics.domain_stats": SALES_READ,  # 客户数需 customers；连接器内按 scope 降级
     "metrics.command_summary": SALES_READ,
     "metrics.capacity_today": PRODUCTION_READ,
 }

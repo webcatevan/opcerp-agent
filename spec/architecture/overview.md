@@ -1,7 +1,7 @@
 # 系统概览：opcerp-agent（独立 ERP 智能体）
 
 > 状态：已定稿  
-> 修订：2026-12-15 — 文档完善：运行时、引擎、会话、可观测
+> 修订：2026-12-17 — 挂接平台助理三件套（草案）
 
 ## 目标
 
@@ -30,16 +30,17 @@
 │          opcerp-agent（独立服务 · Core）       │
 │  Gateway → Harness / Orchestrator（自研）    │
 │       ├─ capability: data-query（多路径）     │
-│       ├─ write-intent 引导                   │
+│       ├─ capability: write-confirm（草案）   │
+│       ├─ capability: exception-center（草案）│
 │       ├─ session store                       │
 │       ├─（未来）其它 capability-*             │
 │       └─ Plan → ExecutionEngine → AgentScope │
 └─────────────────────┬───────────────────────┘
-                      │ Connector SPI
+                      │ Connector SPI / 平台 SQL
           ┌───────────┼───────────┐
           ▼           ▼           ▼
-     connector     connector   connector
-      .opcerp       .未来ERP     .…
+     connector     语义报表服务    connector
+      .opcerp      （ERP 平台）    .未来ERP
 ```
 
 ## 能力域与问数多路径
@@ -62,6 +63,7 @@
 | 引擎 / 预算 / 模型 | [`harness-and-execution-engine.md`](harness-and-execution-engine.md) |
 | SPI 方法 | [`connector-spi.md`](connector-spi.md) |
 | 部署与连接器 | [`deployment-and-connectors.md`](deployment-and-connectors.md) |
+| 平台助理三件套 | [`platform-assistants-program.md`](platform-assistants-program.md) |
 | 可观测 / 失败 | [`observability.md`](observability.md) |
 | 运行时设置 | [`runtime-settings.md`](runtime-settings.md) |
 | 会话 | [`../data/session-store.md`](../data/session-store.md) |
@@ -109,3 +111,4 @@
 | 2026-12-15 | 更名 opcerp-agent；能力域模型 |
 | 2026-12-15 | 方案 B |
 | 2026-12-15 | 完善：会话/SPI/可观测交叉引用 |
+| 2026-12-17 | 平台助理三件套（写确认/异常/语义报表） |

@@ -106,26 +106,27 @@
       <label for="apiKey">API Key</label>
       <input id="apiKey" type="password" placeholder="留空表示不修改" autocomplete="off" />
       <p class="hint" id="apiKeyHint">未设置</p>
+      <p class="hint">模型名须与供应商一致。DeepSeek 示例：<code>deepseek-v4-pro</code> / <code>deepseek-flash</code>（不要填 gpt-4o-mini）。</p>
       <div class="row">
         <div>
           <label for="modelRouter">router</label>
-          <input id="modelRouter" type="text" />
+          <input id="modelRouter" type="text" placeholder="deepseek-flash" />
         </div>
         <div>
           <label for="modelPlanner">planner</label>
-          <input id="modelPlanner" type="text" />
+          <input id="modelPlanner" type="text" placeholder="deepseek-v4-pro" />
         </div>
         <div>
           <label for="modelSql">sql_propose</label>
-          <input id="modelSql" type="text" />
+          <input id="modelSql" type="text" placeholder="deepseek-v4-pro" />
         </div>
         <div>
           <label for="modelSynth">synthesize</label>
-          <input id="modelSynth" type="text" />
+          <input id="modelSynth" type="text" placeholder="deepseek-flash" />
         </div>
         <div>
           <label for="modelRag">rag_answer</label>
-          <input id="modelRag" type="text" />
+          <input id="modelRag" type="text" placeholder="deepseek-flash" />
         </div>
       </div>
     </section>
@@ -146,6 +147,10 @@
         <option value="agentscope">agentscope</option>
         <option value="noop">noop（多步不可用）</option>
       </select>
+      <label class="checks" style="display:block;margin:0.5rem 0">
+        <input id="routeVerify" type="checkbox" />
+        规则路由后用大模型校验（工作流：规则 → LLM 确认/纠正；开启后每条必过模型，不跳过）
+      </label>
       <p class="hint">允许路径</p>
       <div class="checks" id="paths"></div>
       <details>
@@ -156,8 +161,8 @@
             <input id="maxSteps" type="number" min="1" max="8" />
           </div>
           <div>
-            <label for="wallClock">wall_clock_ms（≤60000）</label>
-            <input id="wallClock" type="number" min="1000" max="60000" step="1000" />
+            <label for="wallClock">wall_clock_ms（≤180000）</label>
+            <input id="wallClock" type="number" min="1000" max="180000" step="1000" />
           </div>
         </div>
       </details>
@@ -212,8 +217,9 @@
       document.getElementById("connectorId").value = data.connector?.default_connector_id || "mock";
       document.getElementById("opcerpUrl").value = data.connector?.opcerp?.base_url || "";
       document.getElementById("engine").value = data.engine?.execution_engine || "simple";
+      document.getElementById("routeVerify").checked = data.engine?.route_llm_verify !== false;
       document.getElementById("maxSteps").value = data.engine?.max_steps ?? 8;
-      document.getElementById("wallClock").value = data.engine?.wall_clock_ms ?? 60000;
+      document.getElementById("wallClock").value = data.engine?.wall_clock_ms ?? 120000;
       const allow = new Set(data.engine?.allow_paths || PATHS);
       pathBox.querySelectorAll("input").forEach((el) => { el.checked = allow.has(el.value); });
       if (data.settings_readonly) {
@@ -283,6 +289,7 @@
           allow_paths: selectedPaths(),
           max_steps: Number(document.getElementById("maxSteps").value || 8),
           wall_clock_ms: Number(document.getElementById("wallClock").value || 60000),
+          route_llm_verify: document.getElementById("routeVerify").checked,
         },
       };
       const key = document.getElementById("apiKey").value;
@@ -317,9 +324,20 @@
     };
 
     document.getElementById("btnTestLlm").onclick = async () => {
+      const model =
+        document.getElementById("modelPlanner").value.trim() ||
+        document.getElementById("modelSql").value.trim() ||
+        document.getElementById("modelRouter").value.trim() ||
+        document.getElementById("modelSynth").value.trim() ||
+        document.getElementById("modelRag").value.trim() ||
+        undefined;
+      if (!model) {
+        show("请先填写至少一个模型名（如 deepseek-v4-pro）再测试", false);
+        return;
+      }
       const body = {
         base_url: document.getElementById("baseUrl").value.trim() || undefined,
-        model: document.getElementById("modelPlanner").value.trim() || undefined,
+        model,
       };
       const key = document.getElementById("apiKey").value;
       if (key) body.api_key = key;

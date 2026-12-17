@@ -58,6 +58,7 @@ Harness / Engines / Connectors 读「当前快照」
 | `connector.opcerp.base_url` | `OPCERP_BASE_URL` |
 | `engine.execution_engine` | `EXECUTION_ENGINE` |
 | `engine.max_steps` | `MAX_STEPS` |
+| `engine.route_llm_verify` | （持久化为主；true 时规则后**必过** LLM 校验，写意图除外） |
 
 ## 验收标准
 

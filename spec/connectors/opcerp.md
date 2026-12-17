@@ -22,7 +22,7 @@
 | Identity | ✅ | `GET /api/v1/auth/me` + scopes 映射 |
 | Metrics/Tools | ✅ | 逻辑工具 → OPCERP HTTP |
 | SemanticCatalog | ✅ | `vw_agent_*`（需 ERP 侧建视图） |
-| SqlReadonly | ✅ | 只读 DSN；视图未就绪 → `unsupported` |
+| SqlReadonly | ✅ | 优先 `POST /api/v1/agent/sql/readonly`；视图未就绪 / API 缺失 → `unsupported`（可回退业务 API） |
 | DeepLink | ✅ | `/admin/...` |
 | DocCorpus | ✅ | docs、运营手册 |
 | WriteIntent | ✅ | 引导回 OPCERP UI |
@@ -45,6 +45,8 @@
 | --- | --- | --- |
 | `metrics.quotes_by_query` | `GET /api/v1/quotes/?search={q}` | 产品/单号/客户 |
 | `metrics.orders_by_customer` | `GET /api/v1/sales-orders` + 客户过滤 | 可辅以 `/api/v1/admin/customers/search` |
+| `metrics.shipments_by_query` | `GET /api/v1/sales-orders` + 产品/单号/运单过滤 | 返回 tracking / shipped_at / 地址 |
+| `metrics.domain_stats` | 客户分页计数 + `GET /api/v1/quotes/stats` + 订单分页计数 | **全局**客户/报价/订单数量；指定客户名勿走此工具 |
 | `metrics.orders_due_today` | `GET /api/v1/command-center/summary` 或订单 due 过滤 | |
 | `metrics.command_summary` | `GET /api/v1/command-center/summary` | 今日运营 |
 
@@ -72,7 +74,7 @@
 | `metrics.invoices_by_query` | `GET /api/v1/invoices?search=` | 财务 |
 | `metrics.payments_by_query` | `GET /api/v1/payments` | 财务 |
 | `metrics.quality_summary` | `GET /api/v1/quality` | 质量 |
-| `metrics.shipments_due` | 发货队列 / `sales-orders` can-ship | 履约 |
+| `metrics.shipments_due` | 发货队列 / `sales-orders` can-ship | 待发队列（按产品已由 `shipments_by_query` 覆盖） |
 | `metrics.mrp_planned` | `GET /api/v1/mrp/...` / planned_orders | MRP |
 
 ## 深链模板
@@ -143,14 +145,45 @@
 | --- | --- |
 | `DEFAULT_CONNECTOR_ID=opcerp` | 启用 |
 | `OPCERP_BASE_URL` | ERP 根地址 |
-| `OPCERP_READONLY_DSN` | Text2SQL 只读库 |
+| `OPCERP_READONLY_DSN` | （可选，遗留）Agent 直连只读库；**优先用 ERP SQL API** |
 | `OPCERP_RAG_ROOTS` | 文档根 |
 | `OPCERP_AUTH_MODE` | `bearer_passthrough` 等 |
+
+### Text2SQL 执行（推荐 · 平台能力）
+
+完整平台契约见 [`../data/semantic-reporting-service.md`](../data/semantic-reporting-service.md)。  
+写确认 / 异常源映射见 [`../architecture/platform-assistants-program.md`](../architecture/platform-assistants-program.md)。
+
+| 项 | 说明 |
+| --- | --- |
+| ERP API | `POST /api/v1/agent/sql/readonly`（staff Bearer） |
+| 请求 | `{ "sql", "max_rows", "timeout_ms" }` |
+| 响应 | `{ ok, columns, rows, row_count, truncated, sql, error? }` |
+| 约束 | 仅 `SELECT`/`WITH`；对象白名单 `vw_agent_*`；只读事务 + `statement_timeout`；自动补/截断 `LIMIT` |
+| Agent | `sql.execute_readonly` → 上述 API；API/视图未就绪 → `UNSUPPORTED`（可回退业务 API） |
+
+### 异常源 → HTTP（草案 · exception-center）
+
+| source_id | HTTP |
+| --- | --- |
+| `cmd.orders_due` / `cmd.ops_todo` | `GET /api/v1/command-center/summary` |
+| `buy.shortage` | `GET /api/v1/buy-list` |
+| `inv.low_stock` | `GET /api/v1/items/low-stock` |
+| `qc.failed_or_pending` | `GET /api/v1/quality/…`（以现网路径为准） |
+| `cap.overload` | `GET /api/v1/scheduling/capacity/load-balance` |
+
+### 写确认动作 → HTTP（草案 · write-confirm）
+
+| action_id | 建议行为 |
+| --- | --- |
+| `write.update_so_due_date` | 既有销售订单 PATCH/更新交期 API（须确认票后调用） |
+| `write.draft_po_from_buy_list` | 采购草稿创建或深链预填；无 API 则仅 deeplink |
+| 未映射写意图 | `write_intent.guide` 深链 + 拒写文案 |
 
 ## 语义层物理映射（本连接器）
 
 跨 ERP 语义名见 [`../data/semantic-layer.md`](../data/semantic-layer.md)。  
-物理目标命名：`vw_agent_<snake>`。实现前在 OPCERP 库创建只读视图（或等价物）。**未建则勿注册进 Catalog**；`sql_readonly` → `unsupported`，问数走 API。  
+物理目标命名：`vw_agent_<snake>`。实现前在 OPCERP 库创建只读视图（migration `115_agent_readonly_views` 起）。**未建则勿注册进 Catalog**；`sql_readonly` → `unsupported`，问数走 API。  
 真表名以 OPCERP `backend/app/models` 为准；「工单」对应 **`production_orders`**（非独立 `work_orders` 表）。
 
 ### P0 — 首发建议实现（与现有 Agent 问数对齐）
@@ -275,3 +308,5 @@
 | 2026-12-16 | 迁入物理映射；补订单/报价工具 |
 | 2026-12-16 | 按 OPCERP 全功能域补全语义物理映射 P0–P2 与深链 |
 | 2026-12-16 | 对齐 models：目录/MRP/工单物料/短交/会计期间/排除表清单 |
+| 2026-12-16 | SqlReadonly→ERP SQL API；`metrics.domain_stats`；migration 115 视图 |
+| 2026-12-17 | 链平台语义报表；异常源/写确认动作映射草案 |

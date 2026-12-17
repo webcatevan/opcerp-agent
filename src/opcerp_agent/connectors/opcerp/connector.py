@@ -67,6 +67,34 @@ def _normalize_quote_row(it: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _shipping_address(it: dict[str, Any]) -> str:
+    parts = [
+        it.get("shipping_address_line1"),
+        it.get("shipping_address_line2"),
+        it.get("shipping_city"),
+        it.get("shipping_state"),
+        it.get("shipping_zip"),
+        it.get("shipping_country"),
+    ]
+    return ", ".join(str(p).strip() for p in parts if p not in (None, ""))
+
+
+def _normalize_shipment_row(it: dict[str, Any]) -> dict[str, Any]:
+    addr = _shipping_address(it)
+    return {
+        "id": it.get("id"),
+        "order_number": it.get("order_number") or it.get("number") or it.get("id"),
+        "product_name": it.get("product_name") or "",
+        "customer_name": it.get("customer_name") or it.get("company_name") or "",
+        "status": it.get("status"),
+        "fulfillment_status": it.get("fulfillment_status"),
+        "tracking_number": it.get("tracking_number") or "",
+        "shipped_at": it.get("shipped_at"),
+        "shipping_city": it.get("shipping_city") or "",
+        "shipping_address": addr,
+    }
+
+
 class OpcerpConnector:
     connector_id = "opcerp"
     capabilities = {
@@ -82,7 +110,8 @@ class OpcerpConnector:
     def __init__(self, base_url: str, *, timeout: float = 30.0) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
-        self._sql_enabled = False  # views/DSN optional; enable when configured
+        # SQL via ERP POST /api/v1/agent/sql/readonly（无需 Agent 持 DSN）
+        self._sql_enabled = True
 
     def health(self) -> HealthStatus:
         try:
@@ -161,6 +190,20 @@ class OpcerpConnector:
                 {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]},
             )
         )
+        tools.append(
+            ToolDescriptor(
+                "metrics.shipments_by_query",
+                "按产品/订单/客户查发货信息",
+                {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]},
+            )
+        )
+        tools.append(
+            ToolDescriptor(
+                "metrics.domain_stats",
+                "客户/报价/订单数量统计（API，无需 SQL 视图）",
+                {"type": "object", "properties": {}},
+            )
+        )
         tools.append(ToolDescriptor("nav.open_path", "打开管理端"))
         tools.append(ToolDescriptor("nav.open_entity", "实体深链"))
         return tools
@@ -233,6 +276,27 @@ class OpcerpConnector:
                 row_count=len(items),
                 deep_links=[{"url": "/admin/quotes", "label": "查看报价"}],
             )
+        if tool_id == "metrics.shipments_by_query":
+            q = (args or {}).get("q")
+            if not q:
+                raise SpiError(SpiErrorCode.VALIDATION_ERROR, "q required")
+            matched = self._shipments_by_query(principal, str(q))
+            from urllib.parse import quote
+
+            return ToolResult(
+                ok=True,
+                data={"query": q, "items": matched},
+                row_count=len(matched),
+                deep_links=[
+                    {"url": "/admin/shipping", "label": "查看发货"},
+                    {
+                        "url": f"/admin/orders?search={quote(str(q))}",
+                        "label": "相关订单",
+                    },
+                ],
+            )
+        if tool_id == "metrics.domain_stats":
+            return self._domain_stats(principal)
         if tool_id.startswith("nav."):
             path = (args or {}).get("path", "/admin")
             return ToolResult(ok=True, data={"path": path}, deep_links=[{"url": path}])
@@ -284,6 +348,125 @@ class OpcerpConnector:
                 matched.append(_normalize_order_row(it))
         return matched
 
+    def _shipments_by_query(self, principal: Principal, q: str) -> list[dict[str, Any]]:
+        """Match orders' shipping fields by product / order number / customer / tracking."""
+        q_low = str(q).lower().strip()
+        q_norm = "".join(q_low.split())
+        raw = self._request(
+            principal, "GET", "/api/v1/sales-orders", params={"limit": 100}
+        )
+        matched: list[dict[str, Any]] = []
+        for it in _extract_order_list(raw.data):
+            if not isinstance(it, dict):
+                continue
+            blob = " ".join(
+                str(it.get(k) or "")
+                for k in (
+                    "product_name",
+                    "order_number",
+                    "customer_name",
+                    "company_name",
+                    "tracking_number",
+                    "shipping_city",
+                )
+            ).lower()
+            blob_norm = "".join(blob.split())
+            if q_norm in blob_norm or q_low in blob:
+                matched.append(_normalize_shipment_row(it))
+        return matched
+
+    def _count_paginated(
+        self,
+        principal: Principal,
+        path: str,
+        *,
+        limit: int = 100,
+        max_pages: int = 50,
+        params: dict[str, Any] | None = None,
+    ) -> int:
+        """Count list endpoint items by paging (when API has no total)."""
+        total = 0
+        skip = 0
+        base = dict(params or {})
+        for _ in range(max_pages):
+            page_params = {**base, "limit": limit, "skip": skip}
+            raw = self._request(principal, "GET", path, params=page_params)
+            # list APIs may return bare list or {items: [...]}
+            data = raw.data
+            if isinstance(data, list):
+                rows = data
+            else:
+                rows = _extract_order_list(data)
+            n = len(rows)
+            total += n
+            if n < limit:
+                break
+            skip += limit
+        return total
+
+    def _domain_stats(self, principal: Principal) -> ToolResult:
+        """客户 / 报价 / 订单数量 — 走 HTTP，不依赖 SQL 视图。"""
+        items: list[dict[str, Any]] = []
+
+        # 客户（admin）；无权限则标注
+        try:
+            cust = self._count_paginated(
+                principal, "/api/v1/admin/customers/", limit=200
+            )
+            items.append({"domain": "客户", "cnt": cust})
+        except SpiError as e:
+            items.append(
+                {
+                    "domain": "客户",
+                    "cnt": "—",
+                    "status": f"不可用（{e.code.value}）",
+                }
+            )
+
+        # 报价 stats（有 total，无需分页）
+        try:
+            qstats = self._request(principal, "GET", "/api/v1/quotes/stats")
+            data = qstats.data if isinstance(qstats.data, dict) else {}
+            items.append(
+                {
+                    "domain": "报价单",
+                    "cnt": int(data.get("total") or 0),
+                    "pending": data.get("pending"),
+                    "approved": data.get("approved"),
+                    "converted": data.get("converted"),
+                }
+            )
+        except SpiError as e:
+            items.append(
+                {"domain": "报价单", "cnt": "—", "status": f"不可用（{e.code.value}）"}
+            )
+
+        # 销售订单（list 上限 100）
+        try:
+            orders = self._count_paginated(
+                principal, "/api/v1/sales-orders", limit=100
+            )
+            items.append({"domain": "销售订单", "cnt": orders})
+        except SpiError as e:
+            items.append(
+                {
+                    "domain": "销售订单",
+                    "cnt": "—",
+                    "status": f"不可用（{e.code.value}）",
+                }
+            )
+
+        return ToolResult(
+            ok=True,
+            data={"query": "客户/报价/订单统计", "items": items},
+            row_count=len(items),
+            deep_links=[
+                {"url": "/admin/customers", "label": "客户"},
+                {"url": "/admin/quotes", "label": "报价"},
+                {"url": "/admin/orders", "label": "订单"},
+            ],
+        )
+
     def _request(
         self,
         principal: Principal,
@@ -322,9 +505,8 @@ class OpcerpConnector:
         return ToolResult(ok=True, data=data, row_count=row_count)
 
     def semantic_catalog_list(self, principal: Principal) -> list[SemanticObject]:
-        # 目标视图全集见 spec/connectors/opcerp.md；库未建视图时 Text2SQL 仍 unsupported
+        # 仅注册 ERP 已落地的 vw_agent_*（migration 115）；完整目标见 spec/connectors/opcerp.md
         objs = [
-            # P0
             SemanticObject("客户", "vw_agent_customers", sensitivity="high"),
             SemanticObject("报价单", "vw_agent_quotes", sensitivity="medium"),
             SemanticObject("报价行", "vw_agent_quote_lines", sensitivity="medium"),
@@ -334,62 +516,6 @@ class OpcerpConnector:
             SemanticObject("物料", "vw_agent_items", sensitivity="low"),
             SemanticObject("库存余额", "vw_agent_inventory_balances", sensitivity="medium"),
             SemanticObject("库位", "vw_agent_locations", sensitivity="low"),
-            SemanticObject("采购短缺", "vw_agent_buy_list", sensitivity="medium"),
-            SemanticObject("生产工单", "vw_agent_production_orders", sensitivity="medium"),
-            SemanticObject("产能负荷", "vw_agent_capacity_load", sensitivity="medium"),
-            SemanticObject("运营日报", "vw_agent_command_daily", sensitivity="medium"),
-            # P1
-            SemanticObject("报价用料", "vw_agent_quote_materials", sensitivity="medium"),
-            SemanticObject("订单事件", "vw_agent_order_events", sensitivity="medium"),
-            SemanticObject("运营通知", "vw_agent_notifications", sensitivity="medium"),
-            SemanticObject("价格等级", "vw_agent_price_levels", sensitivity="medium"),
-            SemanticObject("产品目录", "vw_agent_catalogs", sensitivity="medium"),
-            SemanticObject("目录产品", "vw_agent_catalog_products", sensitivity="medium"),
-            SemanticObject("供应商", "vw_agent_vendors", sensitivity="medium"),
-            SemanticObject("供应商货号", "vw_agent_vendor_items", sensitivity="medium"),
-            SemanticObject("采购订单", "vw_agent_purchase_orders", sensitivity="medium"),
-            SemanticObject("采购订单行", "vw_agent_purchase_order_lines", sensitivity="medium"),
-            SemanticObject("采购事件", "vw_agent_purchasing_events", sensitivity="medium"),
-            SemanticObject("MRP 运行", "vw_agent_mrp_runs", sensitivity="medium"),
-            SemanticObject("MRP 计划单", "vw_agent_planned_orders", sensitivity="medium"),
-            SemanticObject("BOM", "vw_agent_boms", sensitivity="medium"),
-            SemanticObject("BOM 行", "vw_agent_bom_lines", sensitivity="medium"),
-            SemanticObject("物料分类", "vw_agent_item_categories", sensitivity="low"),
-            SemanticObject("物料来源", "vw_agent_product_sources", sensitivity="low"),
-            SemanticObject("计量单位", "vw_agent_uom", sensitivity="low"),
-            SemanticObject("库存事务", "vw_agent_inventory_txns", sensitivity="medium"),
-            SemanticObject("材料类型", "vw_agent_material_types", sensitivity="low"),
-            SemanticObject("材料库存", "vw_agent_material_inventory", sensitivity="medium"),
-            SemanticObject("材料卷盘", "vw_agent_material_spools", sensitivity="medium"),
-            # P2
-            SemanticObject("生产工序", "vw_agent_wo_operations", sensitivity="medium"),
-            SemanticObject("工单物料", "vw_agent_wo_materials", sensitivity="medium"),
-            SemanticObject("工作中心", "vw_agent_work_centers", sensitivity="low"),
-            SemanticObject("工艺路线", "vw_agent_routings", sensitivity="low"),
-            SemanticObject("工艺工序", "vw_agent_routing_operations", sensitivity="low"),
-            SemanticObject("工序类型", "vw_agent_operation_types", sensitivity="low"),
-            SemanticObject("资源", "vw_agent_resources", sensitivity="low"),
-            SemanticObject("打印机", "vw_agent_printers", sensitivity="low"),
-            SemanticObject("打印任务", "vw_agent_print_jobs", sensitivity="medium"),
-            SemanticObject("设备台账", "vw_agent_equipment", sensitivity="low"),
-            SemanticObject("维护记录", "vw_agent_maintenance_logs", sensitivity="medium"),
-            SemanticObject("维护窗口", "vw_agent_maintenance_windows", sensitivity="medium"),
-            SemanticObject("质检单", "vw_agent_qc_inspections", sensitivity="medium"),
-            SemanticObject("质量计划", "vw_agent_quality_plans", sensitivity="low"),
-            SemanticObject("序列号", "vw_agent_serial_numbers", sensitivity="medium"),
-            SemanticObject("物料批次", "vw_agent_material_lots", sensitivity="medium"),
-            SemanticObject("批次消耗", "vw_agent_lot_consumptions", sensitivity="medium"),
-            SemanticObject("报废记录", "vw_agent_scrap_records", sensitivity="medium"),
-            SemanticObject("报废原因", "vw_agent_scrap_reasons", sensitivity="low"),
-            SemanticObject("短交关闭", "vw_agent_close_short", sensitivity="medium"),
-            SemanticObject("发票", "vw_agent_invoices", sensitivity="high"),
-            SemanticObject("发票行", "vw_agent_invoice_lines", sensitivity="high"),
-            SemanticObject("收款", "vw_agent_payments", sensitivity="high"),
-            SemanticObject("会计科目", "vw_agent_gl_accounts", sensitivity="high"),
-            SemanticObject("会计期间", "vw_agent_gl_periods", sensitivity="high"),
-            SemanticObject("会计凭证", "vw_agent_gl_journals", sensitivity="high"),
-            SemanticObject("会计分录", "vw_agent_gl_journal_lines", sensitivity="high"),
-            SemanticObject("税率", "vw_agent_tax_rates", sensitivity="medium"),
         ]
         return filter_catalog_by_scopes(objs, principal.scopes)
 
@@ -403,7 +529,54 @@ class OpcerpConnector:
     ) -> SqlResult:
         if not self._sql_enabled:
             raise SpiError(SpiErrorCode.UNSUPPORTED, "OPCERP SQL views/DSN not configured")
-        raise SpiError(SpiErrorCode.UNSUPPORTED, "SQL execution not wired")
+        url = f"{self.base_url}/api/v1/agent/sql/readonly"
+        try:
+            r = httpx.post(
+                url,
+                headers=self._headers(principal),
+                json={
+                    "sql": sql,
+                    "max_rows": max_rows,
+                    "timeout_ms": timeout_ms,
+                },
+                timeout=max(self.timeout, (timeout_ms / 1000.0) + 5.0),
+            )
+        except httpx.TimeoutException as e:
+            raise SpiError(SpiErrorCode.UPSTREAM_TIMEOUT, str(e)) from e
+        except httpx.HTTPError as e:
+            raise SpiError(SpiErrorCode.UPSTREAM_UNAVAILABLE, str(e)) from e
+        if r.status_code in (401, 403):
+            raise SpiError(
+                SpiErrorCode.FORBIDDEN if r.status_code == 403 else SpiErrorCode.UNAUTHENTICATED,
+                r.text[:200],
+            )
+        if r.status_code == 404:
+            raise SpiError(
+                SpiErrorCode.UNSUPPORTED,
+                "OPCERP agent SQL API missing (upgrade ERP / run migration 115)",
+            )
+        if r.status_code >= 400:
+            raise SpiError(SpiErrorCode.INTERNAL, r.text[:300])
+        try:
+            data = r.json()
+        except Exception as e:  # noqa: BLE001
+            raise SpiError(SpiErrorCode.INTERNAL, f"invalid sql api response: {e}") from e
+        if not isinstance(data, dict):
+            raise SpiError(SpiErrorCode.INTERNAL, "invalid sql api payload")
+        if not data.get("ok", False):
+            raise SpiError(
+                SpiErrorCode.SQL_REJECTED,
+                str(data.get("error") or "sql rejected by ERP"),
+            )
+        rows = data.get("rows") or []
+        if not isinstance(rows, list):
+            rows = []
+        return SqlResult(
+            ok=True,
+            rows=rows,
+            row_count=int(data.get("row_count") or len(rows)),
+            truncated=bool(data.get("truncated")),
+        )
 
     def deep_link_resolve(
         self, principal: Principal, entity_type: str, entity_id: str

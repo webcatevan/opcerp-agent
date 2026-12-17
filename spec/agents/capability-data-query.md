@@ -60,6 +60,8 @@
 | `metrics.orders_due_today` | 今日到期订单 |
 | `metrics.orders_by_customer` | 按客户名查订单列表 |
 | `metrics.quotes_by_query` | 按产品名/单号/客户查报价 |
+| `metrics.shipments_by_query` | 按产品/订单/客户查发货 |
+| `metrics.domain_stats` | 全局客户/报价/订单数量（无具体客户名） |
 | `metrics.low_stock` | 低库存 |
 | `metrics.buy_list` | Buy List / 短缺 |
 | `metrics.capacity_today` | 产能/机台摘要 |
@@ -75,7 +77,7 @@
 | --- | --- |
 | `sql.schema_lookup` | SemanticCatalog（已按 scopes 过滤） |
 | `sql.propose` | **Core** 生成（LLM 或启发式）；见 `data/text2sql-pipeline.md` |
-| `sql.execute_readonly` | Core 校验后 → 连接器只读、白名单、LIMIT、超时 |
+| `sql.execute_readonly` | Core 校验后 → 连接器调 ERP 只读 SQL API（或遗留 DSN）、白名单、LIMIT、超时 |
 
 ### 沙箱 / RAG / 规划元工具
 
@@ -118,3 +120,4 @@ AgentScope **不得**再暴露第二套沙箱或 HTTP 工具。
 | 2026-12-15 | 初版（Data Agent） |
 | 2026-12-15 | 更名为能力域；归属 opcerp-agent |
 | 2026-12-15 | 方案 B、工具表、沙箱唯一入口 |
+| 2026-12-16 | 补 shipments / domain_stats；SQL 执行经 ERP API |

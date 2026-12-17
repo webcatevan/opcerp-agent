@@ -1,7 +1,7 @@
 # 数据：Text2SQL 流水线（LLM 生成 SQL）
 
 > 状态：已定稿  
-> 修订：2026-12-16 — Core 生成 + 双校验 + 重试/澄清
+> 修订：2026-12-17 — 执行侧指向 ERP 语义报表平台服务
 
 ## 目标
 
@@ -25,20 +25,22 @@
   ③ Core 静态校验（sql_validate）
        ← 仅 SELECT/WITH、单语句、表白名单、强制 LIMIT
   ④ sql.execute_readonly
-       ← Connector 二次校验 + 超时 + max_rows
+       ← Connector → **ERP 语义报表服务**（见 semantic-reporting-service.md）
   ⑤ 回答
        ← 表格直出；可选 synthesize（有模型时）
 失败：将错误回灌 propose，≤ max_retries_per_step（默认 2）
 仍失败 → needs_clarification 或 failed（model_error / sql_rejected）
 ```
 
+平台契约：[`semantic-reporting-service.md`](semantic-reporting-service.md)。
+
 | 步骤 | 归属 | 说明 |
 | --- | --- | --- |
-| ① 目录 | Connector | 不可见对象不得出现在 Catalog |
+| ① 目录 | Connector / 平台 Catalog | 不可见对象不得出现在 Catalog |
 | ② 生成 | **Core** | 工具 ID `sql.propose`；禁止连接器生成 |
 | ③ 校验 | **Core** | 执行前必过；失败不调用上游 |
-| ④ 执行 | Connector | 只读 DSN / 视图；再验白名单 |
-| ⑤ 展示 | Harness | 不回显 DSN/密钥 |
+| ④ 执行 | Connector → **ERP 平台** | **优先** `POST …/agent/sql/readonly`；遗留可选 DSN；再验白名单 |
+| ⑤ 展示 | Harness | 不回显 DSN/密钥；执行 `UNSUPPORTED` 时可回退业务 API（如 `metrics.domain_stats`） |
 
 ## `sql.propose` 契约
 
@@ -117,3 +119,5 @@
 | 日期 | 说明 |
 | --- | --- |
 | 2026-12-16 | 初稿定稿 |
+| 2026-12-16 | 执行通道改为优先 ERP SQL API；UNSUPPORTED 可回退业务 API |
+| 2026-12-17 | 链到 semantic-reporting-service 平台规格 |

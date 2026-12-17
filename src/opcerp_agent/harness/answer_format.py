@@ -15,6 +15,11 @@ FIELD_LABELS: dict[str, str] = {
     "order_number": "订单",
     "quote_number": "报价单",
     "status": "状态",
+    "fulfillment_status": "履约状态",
+    "tracking_number": "运单号",
+    "shipped_at": "发货时间",
+    "shipping_city": "收货城市",
+    "shipping_address": "收货地址",
     "on_hand": "在手",
     "available": "可用",
     "unit": "单位",
@@ -27,6 +32,11 @@ FIELD_LABELS: dict[str, str] = {
     "reorder_point": "再订货点",
     "need": "需求",
     "count": "数量",
+    "domain": "对象",
+    "cnt": "数量",
+    "pending": "待审",
+    "approved": "已批",
+    "converted": "已转单",
 }
 
 # 列表项标题优先键（有则单独作标题行，其余作字段）
@@ -36,6 +46,7 @@ TITLE_KEYS = (
     "product_name",
     "order_number",
     "quote_number",
+    "domain",
     "sku",
     "title",
     "id",
@@ -142,6 +153,8 @@ def coerce_records(data: Any) -> list[Any] | None:
 
 
 def _list_title(tool: str, q: str, n: int) -> str:
+    if tool == "metrics.domain_stats":
+        return "客户 / 报价 / 订单统计"
     short = tool.split(".")[-1] if tool else "结果"
     if q:
         return f"查询「{q}」，共 {n} 条"

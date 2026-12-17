@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
 import httpx
 
 from opcerp_agent.config import Settings
+
+logger = logging.getLogger(__name__)
 
 
 def _catalog_physical(catalog: list[dict[str, Any]]) -> set[str]:
@@ -65,6 +68,61 @@ def heuristic_propose(
             "source": "heuristic",
         }
 
+    # 客户 + 报价 + 订单 多对象统计（须先于单表「订单」兜底）
+    if (
+        "客户" in goal
+        and ("报价" in goal or "订单" in goal)
+        and any(k in goal for k in ("统计", "汇总", "报表", "全部"))
+    ):
+        from opcerp_agent.harness.router import extract_customer_query
+
+        named = extract_customer_query(goal)
+        parts: list[str] = []
+        if named:
+            # 指定客户：只统计该客户的报价/订单（不计入全量客户数）
+            lit = named.replace("'", "''")
+            if "报价" in goal and "vw_agent_quotes" in tables:
+                parts.append(
+                    "SELECT '报价单' AS domain, COUNT(*)::bigint AS cnt "
+                    f"FROM vw_agent_quotes WHERE customer_name ILIKE '%{lit}%'"
+                )
+            if "订单" in goal and "vw_agent_sales_orders" in tables:
+                parts.append(
+                    "SELECT '销售订单' AS domain, COUNT(*)::bigint AS cnt "
+                    f"FROM vw_agent_sales_orders WHERE customer_name ILIKE '%{lit}%'"
+                )
+            if parts:
+                sql = " UNION ALL ".join(parts) + f" LIMIT {limit}"
+                return {
+                    "sql": sql,
+                    "rationale": f"heuristic: quote/order counts for customer {named}",
+                    "needs_clarify": False,
+                    "clarify_questions": [],
+                    "source": "heuristic",
+                }
+        else:
+            if "vw_agent_customers" in tables:
+                parts.append(
+                    "SELECT '客户' AS domain, COUNT(*)::bigint AS cnt FROM vw_agent_customers"
+                )
+            if "vw_agent_quotes" in tables:
+                parts.append(
+                    "SELECT '报价单' AS domain, COUNT(*)::bigint AS cnt FROM vw_agent_quotes"
+                )
+            if "vw_agent_sales_orders" in tables:
+                parts.append(
+                    "SELECT '销售订单' AS domain, COUNT(*)::bigint AS cnt FROM vw_agent_sales_orders"
+                )
+            if parts:
+                sql = " UNION ALL ".join(parts) + f" LIMIT {limit}"
+                return {
+                    "sql": sql,
+                    "rationale": "heuristic: multi-domain counts for customer/quote/order",
+                    "needs_clarify": False,
+                    "clarify_questions": [],
+                    "source": "heuristic",
+                }
+
     if "订单" in goal and "vw_agent_sales_orders" in tables:
         sql = (
             "SELECT customer, amount, status FROM vw_agent_sales_orders "
@@ -91,6 +149,50 @@ def _clarify(prompt: str) -> dict[str, Any]:
         "clarify_questions": [{"id": "sql_goal", "prompt": prompt, "suggestions": []}],
         "source": "heuristic",
     }
+
+
+def _slim_catalog(goal: str, catalog: list[dict[str, Any]], *, max_items: int = 24) -> list[dict[str, str]]:
+    """Shrink catalog for LLM: prefer goal-related objects, compact fields only."""
+    keywords = []
+    mapping = [
+        (("客户",), ("客户",)),
+        (("报价",), ("报价单", "报价行", "报价用料")),
+        (("订单", "销售"), ("销售订单", "订单行", "订单事件")),
+        (("发货",), ("发货记录",)),
+        (("库存", "物料"), ("物料", "库存余额", "库位", "库存事务")),
+        (("采购",), ("供应商", "采购订单", "采购订单行", "采购短缺")),
+        (("发票", "财务", "收款"), ("发票", "发票行", "收款", "会计科目")),
+        (("生产", "工单"), ("生产工单", "生产工序", "产能负荷")),
+    ]
+    for needles, names in mapping:
+        if any(n in goal for n in needles):
+            keywords.extend(names)
+    slim: list[dict[str, str]] = []
+    for c in catalog:
+        name = str(c.get("semantic_name") or "")
+        phys = str(c.get("physical_name") or "")
+        if not phys:
+            continue
+        if keywords and name not in keywords and not any(k in name for k in keywords):
+            continue
+        slim.append(
+            {
+                "semantic_name": name,
+                "physical_name": phys,
+                "sensitivity": str(c.get("sensitivity") or ""),
+            }
+        )
+    if not slim:
+        slim = [
+            {
+                "semantic_name": str(c.get("semantic_name") or ""),
+                "physical_name": str(c.get("physical_name") or ""),
+                "sensitivity": str(c.get("sensitivity") or ""),
+            }
+            for c in catalog
+            if c.get("physical_name")
+        ]
+    return slim[:max_items]
 
 
 def _parse_llm_json(text: str) -> dict[str, Any] | None:
@@ -127,26 +229,81 @@ class SqlProposeService:
         max_limit: int | None = None,
     ) -> dict[str, Any]:
         max_limit = max_limit or self.settings.sql_default_limit
-        if self._llm_configured():
+        has_endpoint = bool((self.settings.model_base_url or "").strip())
+        has_key = bool((self.settings.model_api_key or "").strip())
+        model = self._model_name()
+
+        # 已知统计句式：先启发式（秒级），避免等模型 30–90s 把整轮 BFF 拖垮
+        if not prior_error:
+            quick = heuristic_propose(goal, catalog, max_limit=max_limit)
+            if not quick.get("needs_clarify"):
+                return quick
+
+        # 有 Key/URL 但没填模型名：不要静默掉进启发式，直接说明原因
+        if (has_endpoint or has_key) and not model:
+            return _clarify(
+                "已配置 API，但未填写模型名。请到 Agent 设置填写 sql_propose 或 planner"
+                "（DeepSeek 示例：deepseek-v4-pro / deepseek-flash），保存后再试。"
+            )
+
+        if has_endpoint and has_key and model:
             try:
                 out = self._propose_llm(
-                    goal, catalog, prior_error=prior_error, dialect=dialect, max_limit=max_limit
+                    goal,
+                    catalog,
+                    prior_error=prior_error,
+                    dialect=dialect,
+                    max_limit=max_limit,
+                    model=model,
                 )
                 if out:
                     out.setdefault("source", "llm")
                     return out
-            except Exception:  # noqa: BLE001
-                pass
-        # fallback
+                return _clarify(
+                    f"模型 {model} 返回无法解析为 SQL JSON，请重试或换一种问法。"
+                )
+            except httpx.TimeoutException:
+                logger.warning("sql.propose LLM timeout model=%s", model)
+                # 超时：先尝试启发式，避免整轮卡死
+                fb = heuristic_propose(goal, catalog, max_limit=max_limit)
+                if not fb.get("needs_clarify"):
+                    fb["rationale"] = (
+                        f"模型超时（>{getattr(self.settings, 'model_timeout_s', 90)}s），"
+                        f"已用启发式 SQL。{fb.get('rationale') or ''}"
+                    ).strip()
+                    fb["source"] = "heuristic_after_timeout"
+                    return fb
+                return _clarify(
+                    f"模型调用超时（{model}，>{getattr(self.settings, 'model_timeout_s', 90)}s）。"
+                    "请稍后重试，或把问题拆成「客户数 / 报价数 / 订单数」分别查询。"
+                )
+            except httpx.HTTPStatusError as e:
+                detail = (e.response.text or "")[:240]
+                logger.warning("sql.propose LLM HTTP %s: %s", e.response.status_code, detail)
+                return _clarify(
+                    f"模型调用失败 HTTP {e.response.status_code}（{model}）：{detail}"
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning("sql.propose LLM error: %s", e)
+                return _clarify(f"模型调用失败：{str(e)[:200]}")
+
+        # fallback：完全未配置模型时才用启发式
         if prior_error:
             return _clarify(f"SQL 执行失败（{prior_error}），请换一种问法或缩小范围。")
         return heuristic_propose(goal, catalog, max_limit=max_limit)
 
-    def _llm_configured(self) -> bool:
-        return bool(self.settings.model_base_url and self.settings.model_api_key)
-
     def _model_name(self) -> str:
-        return self.settings.model_sql or self.settings.model_planner or "gpt-4o-mini"
+        # 必须用设置里的供应商模型 id；禁止默认 gpt-4o-mini（DeepSeek 等会 400）
+        return (self.settings.model_sql or self.settings.model_planner or "").strip()
+
+    def _chat_completions_url(self) -> str:
+        base = (self.settings.model_base_url or "").rstrip("/")
+        # DeepSeek / 部分网关只写到根域名时自动补 /v1
+        if base.endswith("/v1"):
+            return base + "/chat/completions"
+        if "deepseek.com" in base and not base.endswith("/v1"):
+            return base + "/v1/chat/completions"
+        return base + "/chat/completions"
 
     def _propose_llm(
         self,
@@ -156,36 +313,39 @@ class SqlProposeService:
         prior_error: str | None,
         dialect: str,
         max_limit: int,
+        model: str,
     ) -> dict[str, Any] | None:
-        catalog_txt = json.dumps(catalog, ensure_ascii=False, indent=2)[:6000]
+        slim = _slim_catalog(goal, catalog)
         system = (
             "你是 ERP Text2SQL 生成器。只输出 JSON，不要 Markdown。"
             "规则：仅 SELECT 或 WITH…SELECT；单语句；表名必须来自 catalog 的 physical_name；"
             f"必须 LIMIT≤{max_limit}；禁止 DDL/DML。"
+            "多对象统计可用 UNION ALL 分域 COUNT。"
             '格式：{"sql":"...","rationale":"...","needs_clarify":false,"clarify_questions":[]}'
         )
         user = {
             "goal": goal,
             "dialect": dialect,
             "max_limit": max_limit,
-            "catalog": catalog,
+            "catalog": slim,
             "prior_error": prior_error,
-            "catalog_preview": catalog_txt,
         }
-        url = self.settings.model_base_url.rstrip("/") + "/chat/completions"
+        url = self._chat_completions_url()
         headers = {
             "Authorization": f"Bearer {self.settings.model_api_key}",
             "Content-Type": "application/json",
         }
         payload = {
-            "model": self._model_name(),
+            "model": model,
             "temperature": 0.1,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
             ],
         }
-        with httpx.Client(timeout=30.0) as client:
+        timeout_s = float(getattr(self.settings, "model_timeout_s", 90.0) or 90.0)
+        timeout = httpx.Timeout(timeout_s, connect=15.0)
+        with httpx.Client(timeout=timeout) as client:
             r = client.post(url, headers=headers, json=payload)
             r.raise_for_status()
             body = r.json()

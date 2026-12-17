@@ -1,7 +1,7 @@
 # 数据：语义层与 Text2SQL 允许面
 
 > 状态：已定稿  
-> 修订：2026-12-16 — 按 OPCERP 全功能域（模型/导航/API）校准跨 ERP 语义对象；物理映射仍属各连接器
+> 修订：2026-12-17 — 链到语义报表平台服务规格
 
 ## 目标
 
@@ -126,8 +126,9 @@
 | --- | --- |
 | 跨 ERP 语义名（上表） | **本文** |
 | OPCERP → `vw_agent_*` / 口径 / 列 | [`../connectors/opcerp.md`](../connectors/opcerp.md)「语义层物理映射」 |
+| ERP 平台：SQL API / Catalog / 视图生命周期 | [`semantic-reporting-service.md`](semantic-reporting-service.md) |
 | 其它 ERP | `../connectors/<erp_id>.md` 同级章节 |
-| 运行时白名单 | 各连接器 `semantic_catalog_list(principal)` |
+| 运行时白名单 | 各连接器 `semantic_catalog_list(principal)`（可同步平台 Catalog） |
 
 ## Text2SQL 执行约束
 
@@ -168,3 +169,4 @@
 | 2026-12-16 | 物理映射迁至连接器规格 |
 | 2026-12-16 | 按 OPCERP 全功能域补全语义对象 |
 | 2026-12-16 | 对齐模型：目录/会计期间/MRP/工单物料/短交/维护窗口等 |
+| 2026-12-17 | 链 semantic-reporting-service |

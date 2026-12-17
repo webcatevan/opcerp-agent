@@ -64,6 +64,7 @@ class SettingsService:
                 "allow_paths": list(DEFAULT_ALLOW_PATHS),
                 "max_steps": self.env.max_steps,
                 "wall_clock_ms": self.env.wall_clock_ms,
+                "route_llm_verify": bool(self.env.route_llm_verify),
             },
         }
 
@@ -140,9 +141,9 @@ class SettingsService:
         steps = int(engine.get("max_steps", 8))
         if steps < 1 or steps > 8:
             raise ValueError("max_steps must be 1..8")
-        wall = int(engine.get("wall_clock_ms", 60_000))
-        if wall < 1000 or wall > 60_000:
-            raise ValueError("wall_clock_ms must be 1000..60000")
+        wall = int(engine.get("wall_clock_ms", 120_000))
+        if wall < 1000 or wall > 180_000:
+            raise ValueError("wall_clock_ms must be 1000..180000")
         cid = (self._stored.get("connector") or {}).get("default_connector_id")
         if cid and cid not in self.registry_ids:
             raise ValueError(f"unknown connector_id: {cid}")
@@ -173,6 +174,29 @@ class SettingsService:
         s.execution_engine = eng.get("execution_engine") or s.execution_engine
         s.max_steps = int(eng.get("max_steps") or s.max_steps)
         s.wall_clock_ms = int(eng.get("wall_clock_ms") or s.wall_clock_ms)
+        if "route_llm_verify" in eng:
+            s.route_llm_verify = bool(eng.get("route_llm_verify"))
+
+    def resolve_model_name(self, preferred: str | None = None) -> str:
+        """Pick a configured model id; never invent a vendor-specific default."""
+        if preferred and preferred.strip():
+            return preferred.strip()
+        models = (self._stored.get("llm") or {}).get("models") or {}
+        for key in ("planner", "sql_propose", "router", "synthesize", "rag_answer"):
+            val = (models.get(key) or "").strip()
+            if val:
+                return val
+        for attr in (
+            "model_planner",
+            "model_sql",
+            "model_router",
+            "model_synthesize",
+            "model_rag",
+        ):
+            val = (getattr(self.env, attr, None) or "").strip()
+            if val:
+                return val
+        return ""
 
     def test_llm(
         self,
@@ -183,9 +207,18 @@ class SettingsService:
     ) -> dict[str, Any]:
         url = (base_url or self._stored["llm"].get("base_url") or self.env.model_base_url or "").rstrip("/")
         key = api_key if api_key else self.get_api_key()
-        model_name = model or (self._stored["llm"].get("models") or {}).get("planner") or "gpt-4o-mini"
+        model_name = self.resolve_model_name(model)
         if not url:
             return {"ok": False, "latency_ms": 0, "detail": "base_url empty"}
+        if not model_name:
+            return {
+                "ok": False,
+                "latency_ms": 0,
+                "detail": "未填写模型名。请在 planner/sql_propose 等栏填入供应商支持的 id（如 deepseek-v4-pro / deepseek-flash），勿用 gpt-4o-mini。",
+            }
+        # DeepSeek 根域名自动补 /v1
+        if "deepseek.com" in url and not url.endswith("/v1"):
+            url = url + "/v1"
         endpoint = f"{url}/chat/completions"
         t0 = time.perf_counter()
         try:

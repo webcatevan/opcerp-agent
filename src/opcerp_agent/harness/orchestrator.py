@@ -12,10 +12,12 @@ from opcerp_agent.engines.base import PlanPolicy, PlanRequest
 from opcerp_agent.engines.noop_engine import NoopEngine
 from opcerp_agent.engines.simple_engine import SimplePlanEngine
 from opcerp_agent.harness.answer_format import format_tool_answer
+from opcerp_agent.harness.route_verify import verify_route_decision
 from opcerp_agent.harness.router import (
     RouteDecision,
     extract_customer_query,
     extract_quote_query,
+    extract_shipment_query,
     extract_stock_query,
     route_message,
 )
@@ -90,7 +92,8 @@ class Orchestrator:
         th.last_goal = message
         self.sessions.save(th)
 
-        decision = route_message(message)
+        rule_decision = route_message(message)
+        decision = rule_decision
         if allow_paths and decision.path not in allow_paths and decision.path not in {
             "clarify",
             "reject_write",
@@ -103,9 +106,30 @@ class Orchestrator:
             )
 
         gw = ToolGateway(connector, self.settings)
+        allowed_tools = sorted(gw.allowed_tool_ids())
+        decision, route_verify = verify_route_decision(
+            self.settings,
+            message,
+            decision,
+            allowed_tools=allowed_tools,
+        )
+        if allow_paths and decision.path not in allow_paths and decision.path not in {
+            "clarify",
+            "reject_write",
+        }:
+            decision = RouteDecision(
+                capability="data-query",
+                path="clarify",
+                clarify_questions=[{"id": "path", "prompt": "当前不允许该路径，请换一种问法。"}],
+                reason="path not allowed after llm verify",
+            )
+
         body = self._execute(decision, principal, gw, th, message, locale, debug)
         body["thread_id"] = th.thread_id
         body["connector_id"] = cid
+        body["route_verify"] = route_verify
+        body["rule_path"] = rule_decision.path
+        body["thinking"] = _build_thinking(decision, body, message, rule_decision=rule_decision)
         latency = int((time.perf_counter() - t0) * 1000)
         audit_event(
             trace_id=str(uuid.uuid4()),
@@ -122,15 +146,60 @@ class Orchestrator:
         return body
 
     def stream_query(self, **kwargs) -> Iterator[dict[str, Any]]:
-        # For MVP: run sync then emit SSE-shaped events
+        """SSE: thinking → meta → tool/token/clarify → end（当前执行仍同步，事件按阶段回放）。"""
+        message = kwargs.get("message") or ""
+        yield {
+            "event": "thinking",
+            "data": {
+                "id": "understand",
+                "title": "理解问题",
+                "detail": str(message).strip()[:120],
+            },
+        }
+        # 先回放规则预判，避免长时间无输出导致前端/BFF 误以为卡死
+        from opcerp_agent.harness.router import route_message as _peek
+
+        peek = _peek(str(message))
+        yield {
+            "event": "thinking",
+            "data": {
+                "id": "rule_preview",
+                "title": f"规则预判 → {_PATH_TITLE.get(peek.path, peek.path)}",
+                "detail": peek.reason or (peek.api_tool_hint or ""),
+            },
+        }
         result = self.handle_query(**kwargs)
-        yield {"event": "meta", "data": {"thread_id": result.get("thread_id"), "connector_id": result.get("connector_id"), "path": result.get("path")}}
+        for step in result.get("thinking") or []:
+            if step.get("id") in {"understand", "rule"}:
+                continue
+            yield {"event": "thinking", "data": step}
+        yield {
+            "event": "meta",
+            "data": {
+                "thread_id": result.get("thread_id"),
+                "connector_id": result.get("connector_id"),
+                "path": result.get("path"),
+            },
+        }
+        for st in (result.get("trace") or {}).get("steps") or []:
+            tool = st.get("tool") if isinstance(st, dict) else None
+            if tool:
+                yield {
+                    "event": "tool_call",
+                    "data": {"tool": tool, "ok": st.get("ok"), "ms": st.get("ms")},
+                }
         if result.get("status") == "needs_clarification":
             yield {"event": "clarify", "data": {"questions": result.get("questions")}}
         elif result.get("answer") and result["answer"].get("markdown"):
             yield {"event": "token", "data": {"text": result["answer"]["markdown"]}}
         if result.get("status") == "failed":
-            yield {"event": "error", "data": {"error_code": result.get("error_code"), "message": result.get("message")}}
+            yield {
+                "event": "error",
+                "data": {
+                    "error_code": result.get("error_code"),
+                    "message": result.get("message"),
+                },
+            }
         yield {"event": "end", "data": result}
 
     def _execute(
@@ -193,6 +262,9 @@ class Orchestrator:
             args["q"] = q
         if tool == "metrics.quotes_by_query":
             q = extract_quote_query(th.last_goal) or th.last_goal.strip()
+            args["q"] = q
+        if tool == "metrics.shipments_by_query":
+            q = extract_shipment_query(th.last_goal) or th.last_goal.strip()
             args["q"] = q
         try:
             result = gw.invoke(principal, tool, args)
@@ -326,6 +398,67 @@ class Orchestrator:
                             "error": e.message,
                         }
                     )
+                    # 视图/DSN 未就绪：优先 API 域统计回退，再退回 SQL 说明
+                    if e.code == SpiErrorCode.UNSUPPORTED:
+                        th.status = "active"
+                        self.sessions.save(th)
+                        try:
+                            api_fb = gw.invoke(principal, "metrics.domain_stats", {})
+                            if api_fb.ok:
+                                steps.append(
+                                    {
+                                        "tool": "metrics.domain_stats",
+                                        "ok": True,
+                                        "ms": getattr(api_fb, "latency_ms", 0),
+                                        "fallback": "sql_unsupported",
+                                    }
+                                )
+                                md = format_tool_answer(
+                                    "metrics.domain_stats",
+                                    {},
+                                    api_fb.data,
+                                    goal=message,
+                                )
+                                return {
+                                    "status": "completed",
+                                    "path": "api",
+                                    "answer": {
+                                        "markdown": md,
+                                        "metrics": [api_fb.data],
+                                        "tables": [],
+                                        "citations": [],
+                                        "deep_links": api_fb.deep_links,
+                                    },
+                                    "trace": {
+                                        "engine": None,
+                                        "steps": steps,
+                                        "retries": retries,
+                                    },
+                                }
+                        except SpiError:
+                            pass
+                        md = (
+                            "已生成统计 SQL，但 ERP 只读 SQL API / `vw_agent_*` 尚未就绪，无法执行。\n\n"
+                            f"```sql\n{sql}\n```\n\n"
+                            "可先用具体问法（如「低库存」「客户 aaa 的订单」），"
+                            "或升级 OPCERP（`POST /api/v1/agent/sql/readonly` + migration 115）。"
+                        )
+                        return {
+                            "status": "completed",
+                            "path": "text2sql",
+                            "answer": {
+                                "markdown": md,
+                                "metrics": [],
+                                "tables": [],
+                                "citations": [],
+                                "deep_links": [
+                                    {"url": "/admin/customers", "label": "客户"},
+                                    {"url": "/admin/quotes", "label": "报价"},
+                                    {"url": "/admin/orders", "label": "订单"},
+                                ],
+                            },
+                            "trace": {"engine": None, "steps": steps, "retries": retries},
+                        }
                     if retries >= max_retries:
                         raise
                     prior_error = e.message
@@ -473,3 +606,132 @@ def _httpish_error(http_status: int, message: str, error_code: str | None = None
         "error_code": error_code or str(http_status),
         "message": message,
     }
+
+
+_PATH_TITLE = {
+    "api": "调用业务接口",
+    "text2sql": "Text2SQL 问数",
+    "plan": "多步规划执行",
+    "rag": "检索文档知识",
+    "sandbox": "沙箱计算",
+    "clarify": "需要澄清",
+    "write_intent": "写意图引导",
+    "reject_write": "拒绝写操作",
+}
+
+
+def _build_thinking(
+    decision: RouteDecision,
+    body: dict[str, Any],
+    message: str,
+    *,
+    rule_decision: RouteDecision | None = None,
+) -> list[dict[str, str]]:
+    """Human-readable thinking steps for Smart Apps UI (not model chain-of-thought)."""
+    steps: list[dict[str, str]] = [
+        {
+            "id": "understand",
+            "title": "理解问题",
+            "detail": (message or "").strip()[:160],
+        }
+    ]
+    rule = rule_decision or decision
+    steps.append(
+        {
+            "id": "rule",
+            "title": f"规则路由 → {_PATH_TITLE.get(rule.path, rule.path)}",
+            "detail": rule.reason or (rule.api_tool_hint or rule.path or ""),
+        }
+    )
+    rv = body.get("route_verify") or {}
+    if rv and not rv.get("skipped"):
+        if rv.get("overridden"):
+            steps.append(
+                {
+                    "id": "llm_verify",
+                    "title": "大模型校验 → 纠正",
+                    "detail": rv.get("llm_reason")
+                    or f"{rv.get('rule_path')} → {rv.get('final_path')}",
+                }
+            )
+        elif rv.get("confirmed"):
+            steps.append(
+                {
+                    "id": "llm_verify",
+                    "title": "大模型校验 → 确认",
+                    "detail": rv.get("llm_reason") or "规则建议合理",
+                }
+            )
+        elif rv.get("error"):
+            steps.append(
+                {
+                    "id": "llm_verify",
+                    "title": "大模型校验 → 跳过",
+                    "detail": str(rv.get("error"))[:160],
+                }
+            )
+    elif rv.get("skipped") and rv.get("llm_reason"):
+        steps.append(
+            {
+                "id": "llm_verify",
+                "title": "大模型校验 → 跳过",
+                "detail": str(rv.get("llm_reason"))[:160],
+            }
+        )
+
+    path = body.get("path") or decision.path
+    reason = decision.reason or ""
+    steps.append(
+        {
+            "id": "route",
+            "title": f"最终路径 → {_PATH_TITLE.get(path, path)}",
+            "detail": reason or (decision.api_tool_hint or path or ""),
+        }
+    )
+    if decision.api_tool_hint:
+        steps.append(
+            {
+                "id": "tool",
+                "title": "选择工具",
+                "detail": decision.api_tool_hint,
+            }
+        )
+    for i, st in enumerate((body.get("trace") or {}).get("steps") or []):
+        if not isinstance(st, dict):
+            continue
+        tool = st.get("tool")
+        if not tool:
+            continue
+        ok = st.get("ok")
+        ms = st.get("ms")
+        suffix = []
+        if ok is True:
+            suffix.append("成功")
+        elif ok is False:
+            suffix.append("失败")
+        if ms is not None:
+            suffix.append(f"{ms}ms")
+        steps.append(
+            {
+                "id": f"step-{i}",
+                "title": f"执行 {tool}",
+                "detail": " · ".join(suffix) if suffix else "",
+            }
+        )
+    engine = (body.get("trace") or {}).get("engine")
+    if engine:
+        steps.append({"id": "engine", "title": "执行引擎", "detail": str(engine)})
+    status = body.get("status")
+    if status == "needs_clarification":
+        steps.append({"id": "clarify", "title": "等待澄清", "detail": "需要补充信息后继续"})
+    elif status == "completed":
+        steps.append({"id": "done", "title": "生成回答", "detail": "完成"})
+    elif status == "failed":
+        steps.append(
+            {
+                "id": "failed",
+                "title": "执行失败",
+                "detail": body.get("message") or body.get("error_code") or "",
+            }
+        )
+    return steps

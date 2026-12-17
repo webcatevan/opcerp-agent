@@ -55,7 +55,7 @@ Plan 执行经 **ExecutionEngine** 适配，默认内嵌 AgentScope；边界见 
 2. **配置**：默认 `ERP_CONNECTOR=opcerp`、连接器端点、`MODEL_*`、`EXECUTION_ENGINE`  
 3. **会话存储**：生产须持久化（见 `data/session-store.md`）；开发可用内存  
 4. **可选**：Postgres（会话/审计）、向量库、对象存储（RAG / 大结果 ref）、沙箱运行时  
-5. **网络**：能访问目标 ERP API；Text2SQL 时能访问只读库/视图；**沙箱默认无出网**  
+5. **网络**：能访问目标 ERP API（含 Text2SQL 的 `/api/v1/agent/sql/readonly`）；遗留模式下可另访只读库；**沙箱默认无出网**  
 
 健康检查：`GET /healthz`、`GET /readyz`（ready 含默认连接器探测；可选会话存储）。
 
@@ -110,7 +110,7 @@ Core 与路由只认逻辑名，例如：
 | Identity | 校验 OPCERP 签发的 JWT/Cookie 会话，或 OPCERP 提供的 introspection |
 | Metrics | 现有 `/api/v1/...` 只读接口或 assistant 白名单 handler |
 | SemanticCatalog | 物理视图/表由各连接器规格维护（语义名见 `data/semantic-layer.md`；opcerp 见 `connectors/opcerp.md`） |
-| SqlReadonly | 专用只读 DB role + 表白名单 |
+| SqlReadonly | 受控只读 SQL API（推荐）或专用只读 DB role + 表白名单 |
 | DeepLink | OPCERP 前端路由 |
 | DocCorpus | OPCERP docs / 运营手册目录 |
 
@@ -123,6 +123,8 @@ connector:
   auth:
     mode: bearer_passthrough   # 客户端传来的用户 token 原样调 ERP
   sql:
+    # 推荐：经 ERP API 执行（Bearer 透传）；DSN 仅遗留/内网可选
+    execute_via: erp_api   # erp_api | dsn
     dsn_env: OPCERP_READONLY_DSN
   rag:
     roots: ["https://erp.example.com/docs/"]

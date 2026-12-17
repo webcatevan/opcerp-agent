@@ -9,7 +9,12 @@ from opcerp_agent.harness.router import route_message
 
 @pytest.fixture()
 def orch():
-    settings = Settings(default_connector_id="mock", execution_engine="simple")
+    # 关闭路由 LLM 校验，避免黄金用例打外网模型
+    settings = Settings(
+        default_connector_id="mock",
+        execution_engine="simple",
+        route_llm_verify=False,
+    )
     state = build_app_state(settings)
     return state["orchestrator"]
 
@@ -34,6 +39,36 @@ def test_route_rules():
     qq = route_message("查看 镂空家庭灯 的报价")
     assert qq.path == "api"
     assert qq.api_tool_hint == "metrics.quotes_by_query"
+    sh = route_message("查看 镂空家庭灯 的发货信息")
+    assert sh.path == "api"
+    assert sh.api_tool_hint == "metrics.shipments_by_query"
+    stats = route_message("生成一份客户，报价，订单的 全部的统计表")
+    assert stats.path == "api"
+    assert stats.api_tool_hint == "metrics.domain_stats"
+    assert stats.reason == "domain stats api"
+    named = route_message("查询客户王小小的报价和订单统计")
+    assert named.path == "text2sql"
+    assert named.reason == "customer report/stats"
+    assert named.api_tool_hint is None
+
+
+def test_domain_stats(orch):
+    r = orch.handle_query(
+        message="生成一份客户，报价，订单的 全部的统计表",
+        authorization=auth(),
+        connector_id="mock",
+        thread_id=None,
+    )
+    assert r["status"] == "completed"
+    assert r["path"] == "api"
+    assert r["trace"]["steps"][0]["tool"] == "metrics.domain_stats"
+    md = r["answer"]["markdown"]
+    assert "客户" in md
+    assert "报价单" in md
+    assert "销售订单" in md
+    assert "12" in md
+    assert "34" in md
+    assert "21" in md
 
 
 def test_g02_low_stock(orch):
@@ -79,6 +114,23 @@ def test_quotes_by_query(orch):
     assert "Q-1001" in md
     assert "low_stock" not in md
     assert "metrics.low_stock" not in md
+
+
+def test_shipments_by_query(orch):
+    r = orch.handle_query(
+        message="查看 镂空家庭灯 的发货信息",
+        authorization=auth(),
+        connector_id="mock",
+        thread_id=None,
+    )
+    assert r["status"] == "completed"
+    assert r["path"] == "api"
+    assert r["trace"]["steps"][0]["tool"] == "metrics.shipments_by_query"
+    md = r["answer"]["markdown"]
+    assert "镂空家庭灯" in md
+    assert "SO-2001" in md
+    assert "SF1234567890" in md
+    assert "请说明要查库存" not in md
 
 
 def test_g03_buy_list(orch):
@@ -230,7 +282,11 @@ def test_g11_write_reject(orch):
 
 
 def test_g13_noop_single_path():
-    settings = Settings(default_connector_id="mock", execution_engine="noop")
+    settings = Settings(
+        default_connector_id="mock",
+        execution_engine="noop",
+        route_llm_verify=False,
+    )
     orch = build_app_state(settings)["orchestrator"]
     r = orch.handle_query(
         message="低库存物料列表",

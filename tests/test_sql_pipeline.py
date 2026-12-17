@@ -91,3 +91,67 @@ def test_sql_propose_service_no_llm_uses_heuristic():
     )
     assert out["source"] == "heuristic"
     assert out["sql"]
+
+
+def test_sql_propose_missing_model_name_clarifies():
+    """API 已配但模型名为空时，应明确提示而不是模糊启发式话术。"""
+    svc = SqlProposeService(
+        Settings(
+            model_base_url="https://api.deepseek.com",
+            model_api_key="sk-test",
+            model_sql="",
+            model_planner="",
+        )
+    )
+    out = svc.propose("随便分析一下", [])
+    assert out["needs_clarify"] is True
+    assert "模型名" in (out["clarify_questions"][0]["prompt"] if out.get("clarify_questions") else out.get("rationale", ""))
+
+
+def test_heuristic_multi_domain_stats():
+    catalog = [
+        {"semantic_name": "客户", "physical_name": "vw_agent_customers"},
+        {"semantic_name": "报价单", "physical_name": "vw_agent_quotes"},
+        {"semantic_name": "销售订单", "physical_name": "vw_agent_sales_orders"},
+    ]
+    out = heuristic_propose("生成一份客户，报价，订单的全部的统计表", catalog)
+    assert out["needs_clarify"] is False
+    assert "vw_agent_customers" in out["sql"]
+    assert "UNION ALL" in out["sql"]
+
+
+def test_heuristic_named_customer_stats():
+    catalog = [
+        {"semantic_name": "客户", "physical_name": "vw_agent_customers"},
+        {"semantic_name": "报价单", "physical_name": "vw_agent_quotes"},
+        {"semantic_name": "销售订单", "physical_name": "vw_agent_sales_orders"},
+    ]
+    out = heuristic_propose("查询客户王小小的报价和订单统计", catalog)
+    assert out["needs_clarify"] is False
+    assert "王小小" in out["sql"]
+    assert "vw_agent_quotes" in out["sql"]
+    assert "vw_agent_sales_orders" in out["sql"]
+    assert "vw_agent_customers" not in out["sql"]
+    assert "ILIKE" in out["sql"]
+
+
+def test_sql_propose_timeout_falls_back_heuristic(monkeypatch):
+    import httpx
+
+    svc = SqlProposeService(
+        Settings(
+            model_base_url="https://api.example.com/v1",
+            model_api_key="sk",
+            model_sql="demo",
+            model_timeout_s=1.0,
+        )
+    )
+
+    def boom(*_a, **_k):
+        raise httpx.ReadTimeout("read timed out")
+
+    monkeypatch.setattr(svc, "_propose_llm", boom)
+    # 无启发式命中的问法，才会走到模型超时分支
+    out = svc.propose("分析一下宇宙熵增", [{"physical_name": "vw_agent_sales_orders"}])
+    assert out["needs_clarify"] is True
+    assert "超时" in (out.get("clarify_questions") or [{}])[0].get("prompt", "")

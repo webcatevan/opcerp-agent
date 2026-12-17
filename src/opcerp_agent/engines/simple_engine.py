@@ -101,6 +101,16 @@ class SimplePlanEngine:
 
             q = extract_quote_query(goal) or goal
             plan_tools.append(("metrics.quotes_by_query", {"q": q}))
+        # 发货 / 物流
+        if (
+            not plan_tools
+            and any(k in goal for k in ("发货", "出货", "物流", "运单", "快递", "shipping", "shipment"))
+            and "metrics.shipments_by_query" in allowed
+        ):
+            from opcerp_agent.harness.router import extract_shipment_query
+
+            q = extract_shipment_query(goal) or goal
+            plan_tools.append(("metrics.shipments_by_query", {"q": q}))
         if (
             not plan_tools
             and any(k in goal for k in ("未结订单", "汇总", "销售额"))
@@ -133,8 +143,8 @@ class SimplePlanEngine:
                 questions = [
                     {
                         "id": "goal",
-                        "prompt": "请说明要查库存、订单、报价还是其它指标？",
-                        "suggestions": ["低库存", "客户订单", "报价"],
+                        "prompt": "请说明要查库存、订单、报价、发货还是其它指标？",
+                        "suggestions": ["低库存", "客户订单", "报价", "发货"],
                     }
                 ]
                 yield EngineEvent(type="clarify", data={"questions": questions})

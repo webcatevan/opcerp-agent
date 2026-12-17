@@ -109,6 +109,16 @@ class MockConnector:
                 "按关键字查报价",
                 {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]},
             ),
+            ToolDescriptor(
+                "metrics.shipments_by_query",
+                "按产品/订单查发货",
+                {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]},
+            ),
+            ToolDescriptor(
+                "metrics.domain_stats",
+                "客户/报价/订单数量统计",
+                {"type": "object", "properties": {}},
+            ),
             ToolDescriptor("metrics.inventory_summary", "库存汇总"),
             ToolDescriptor("nav.open_entity", "深链"),
             ToolDescriptor("nav.open_path", "打开管理端路径"),
@@ -207,6 +217,55 @@ class MockConnector:
                 data={"query": q, "items": items},
                 row_count=len(items),
                 deep_links=[{"url": "/admin/quotes", "label": "查看报价"}],
+            )
+        if tool_id == "metrics.shipments_by_query":
+            q = (args or {}).get("q")
+            if not q:
+                raise SpiError(SpiErrorCode.VALIDATION_ERROR, "q required")
+            items = [
+                {
+                    "id": 201,
+                    "order_number": "SO-2001",
+                    "product_name": q,
+                    "customer_name": "演示客户",
+                    "status": "shipped",
+                    "fulfillment_status": "shipped",
+                    "tracking_number": "SF1234567890",
+                    "shipped_at": "2026-12-15",
+                    "shipping_city": "上海",
+                    "shipping_address": "上海市浦东新区演示路 1 号",
+                }
+            ]
+            return ToolResult(
+                ok=True,
+                data={"query": q, "items": items},
+                row_count=len(items),
+                deep_links=[
+                    {"url": "/admin/shipping", "label": "查看发货"},
+                    {"url": f"/admin/orders?search={q}", "label": "相关订单"},
+                ],
+            )
+        if tool_id == "metrics.domain_stats":
+            items = [
+                {"domain": "客户", "cnt": 12},
+                {
+                    "domain": "报价单",
+                    "cnt": 34,
+                    "pending": 5,
+                    "approved": 10,
+                    "converted": 8,
+                },
+                {"domain": "销售订单", "cnt": 21},
+            ]
+            return ToolResult(
+                ok=True,
+                data={"query": "客户/报价/订单统计", "items": items},
+                row_count=len(items),
+                deep_links=[
+                    {"url": "/admin/customers", "label": "客户"},
+                    {"url": "/admin/quotes", "label": "报价"},
+                    {"url": "/admin/orders", "label": "订单"},
+                ],
             )
         if tool_id.startswith("nav."):
             return ToolResult(ok=True, data={"opened": True}, deep_links=[{"url": "/admin"}])
